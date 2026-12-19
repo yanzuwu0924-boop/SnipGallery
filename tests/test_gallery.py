@@ -19,8 +19,8 @@ from unittest.mock import Mock, patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "app"))
 from config import DEFAULTS, load, save, validate, ensure_folder
-from images import Catalog, inspect_image, safe_read, fingerprint, MAX_PIXELS
-from network import NetworkInfo, candidates, automatic_choice
+from images import Catalog, inspect_image, safe_read, fingerprint
+from network import NetworkInfo, candidates
 from server import GalleryServer, Handler
 import main
 import windows
@@ -99,13 +99,14 @@ class ConfigTests(unittest.TestCase):
     def test_invalid_ranges_and_types(self):
         for config in [{"max_images": 0}, {"max_images": 2.5}, {"scan_interval": float("nan")},
                        {"scan_interval": True}, {"screenshot_folder": 3}, {"max_image_mb": 999},
-                       {"show_all_images": "true"}, {"show_all_images": 1}, []]:
+                       {"show_all_images": "true"}, {"show_all_images": 1}, {"autostart": "false"}, []]:
             with self.subTest(config=config), self.assertRaises(ValueError): validate(config)
     def test_existing_config_migrates_to_all_images(self):
         path = self.root / "config.json"
         path.write_text(json.dumps({"screenshot_folder": str(self.root), "max_images": 200}))
         conf = load(path)
         self.assertIs(conf["show_all_images"], True)
+        self.assertIs(conf["autostart"], True)
         self.assertEqual(conf["screenshot_folder"], str(self.root))
         save(path, conf)
         self.assertIs(load(path)["show_all_images"], True)
@@ -395,63 +396,63 @@ class StartupNetworkTests(unittest.TestCase):
     wifi = row()
     wired = row("192.168.1.8", guid="wired", alias="Ethernet", metric=30)
 
-    def run_console(self, adapters, preferred="", keys="q\r", answers=(), *,
-                    firewall=None, expected_prompts=0):
-        console = Mock()
-        console.getwch.side_effect = keys
-        discovery = {"adapters": adapters, "firewall_ok": True, **(firewall or {})}
+    def run_app(self, adapters, *, action=None, error=None):
         with tempfile.TemporaryDirectory() as folder:
             path = Path(folder) / "config.json"
-            save(path, {**DEFAULTS, "screenshot_folder": folder, "preferred_adapter": preferred})
-            with (patch.object(main, "os", SimpleNamespace(name="nt")),
-                  patch.dict(sys.modules, {"msvcrt": console}),
-                  patch.object(windows, "powershell", return_value=discovery),
-                  patch.object(windows, "install_firewall", return_value=False) as install,
+            save(path, {**DEFAULTS, "screenshot_folder": folder})
+            with (patch.object(windows, "discover_network", return_value={"adapters": adapters},
+                               side_effect=error) as discover,
                   patch.object(main, "GalleryServer") as server,
-                  patch.object(main, "create_gallery", return_value=(Mock(), Mock())),
-                  patch("builtins.input", side_effect=answers) as menu,
-                  patch("builtins.print")):
-                self.assertEqual(main.main(["--no-browser", "--config", str(path)]), 0)
+                  patch("builtins.input", side_effect=AssertionError)):
+                app = main.GalleryApp(load(path), path)
+                try:
+                    app.start()
+                    self.assertTrue(app.serving)
+                    def wait_for_probe():
+                        deadline = time.monotonic() + 3
+                        while app.busy:
+                            self.assertLess(time.monotonic(), deadline)
+                            app.poll()
+                            time.sleep(0.005)
+                        self.assertTrue(app.serving)
+                    wait_for_probe()
+                    if action:
+                        app.probe(action)
+                        wait_for_probe()
+                finally:
+                    app.close()
                 server.return_value.close.assert_called_once()
-                self.assertEqual(install.call_count, expected_prompts)
-                self.assertEqual(menu.call_count, len(answers))
-                network = server.call_args.args[2]
-                if discovery.get("firewall_all_enabled") is False:
-                    self.assertIn("防火墙未完全启用", network.public()["message"])
-                return network.public()["urls"], load(path)["preferred_adapter"]
+                self.assertEqual(discover.call_count, 2 if action else 1)
+                discover.assert_called_with()
+                return app.network.public()["urls"]
 
-    def test_disabled_or_unconfirmed_firewall_does_not_elevate(self):
-        self.run_console([self.wifi], firewall={"firewall_ok": False, "firewall_all_enabled": False})
-        self.run_console([self.wifi], firewall={"firewall_ok": False})
+    def test_detection_failure_does_not_block_gallery(self):
+        self.assertEqual(self.run_app([], error=RuntimeError("offline")), [])
 
-    def test_setup_cancel_does_not_repeat_and_f_is_still_available(self):
-        self.run_console([self.wifi], keys="r\rq\r", expected_prompts=1,
-                         firewall={"firewall_ok": False, "firewall_needs_setup": True})
-        self.run_console([self.wifi], keys="f\rq\r", expected_prompts=1)
+    def test_periodic_detection_only_refreshes_addresses(self):
+        self.assertEqual(self.run_app([self.wifi], action="periodic"), ["http://10.23.40.5:8765"])
 
     def test_multiple_adapters_start_and_refresh_without_input(self):
-        self.assertEqual(self.run_console([self.wired, self.wifi], keys="r\rq\r"),
-                         (["http://10.23.40.5:8765"], ""))
+        self.assertEqual(self.run_app([self.wired, self.wifi], action="refresh"),
+                         ["http://10.23.40.5:8765", "http://192.168.1.8:8765"])
 
-    def test_saved_preference_and_temporary_fallback(self):
-        self.assertEqual(self.run_console([self.wired, self.wifi], "wired"),
-                         (["http://192.168.1.8:8765"], "wired"))
-        self.assertEqual(self.run_console([self.wifi], "wired"),
-                         (["http://10.23.40.5:8765"], "wired"))
+    def test_old_preference_is_ignored_without_losing_folder(self):
+        config = validate({"screenshot_folder": "pictures", "preferred_adapter": "wired"})
+        self.assertNotIn("preferred_adapter", config)
+        self.assertEqual(config["screenshot_folder"], "pictures")
 
     def test_no_recommendation_still_starts(self):
         for adapters in ([], [row(physical=False, alias="VPN")]):
-            self.assertEqual(self.run_console(adapters), ([], ""))
+            self.assertEqual(self.run_app(adapters), [])
 
-    def test_n_opens_menu_and_saves_manual_choice(self):
-        self.assertEqual(self.run_console([self.wifi, self.wired], keys="n\rq\r", answers=["2"]),
-                         (["http://192.168.1.8:8765"], "wired"))
+    def test_duplicate_addresses_are_not_repeated(self):
+        self.assertEqual(self.run_app([self.wifi, row(alias="Ethernet")]), ["http://10.23.40.5:8765"])
 
 
 class NetworkTests(unittest.TestCase):
-    def test_physical_beats_virtual_and_metric(self):
-        rows = [row("10.24.1.2", alias="vEthernet", physical=False, metric=1, guid="virtual"), row()]
-        self.assertEqual(automatic_choice(candidates(rows)).guid, "wifi-guid")
+    def test_private_network_first_even_with_higher_metric(self):
+        rows = [row("10.24.1.2", profile="Public", metric=1), row()]
+        self.assertEqual([x.ip for x in candidates(rows)], ["10.23.40.5", "10.24.1.2"])
     def test_disconnected_and_nonpreferred_excluded(self):
         self.assertEqual(candidates([row(status="Disconnected"), row(state="Tentative")]), [])
     def test_invalid_public_linklocal_loopback_excluded(self):
@@ -460,37 +461,35 @@ class NetworkTests(unittest.TestCase):
     def test_broad_prefix_rejected(self):
         self.assertEqual(candidates([row(prefix=0)]), [])
     def test_public_profile_address_still_detected(self):
-        self.assertIsNotNone(automatic_choice(candidates([row(profile="Public")])))
-    def test_virtual_requires_explicit_saved_choice(self):
-        values = candidates([row(alias="VPN Adapter", physical=False)])
-        self.assertIsNone(automatic_choice(values))
-        self.assertIsNotNone(automatic_choice(values, "wifi-guid"))
+        self.assertTrue(candidates([row(profile="Public")]))
+    def test_virtual_addresses_not_advertised(self):
+        self.assertEqual(candidates([row(alias="VPN Adapter"), row(physical=False)]), [])
     def test_network_prefix_remains_dynamic(self):
         c = candidates([row(prefix=23)])[0]
         self.assertEqual(str(c.subnet), "10.23.40.0/23")
     def test_new_address_updates_recommended_url(self):
-        network = NetworkInfo(); network.update(candidates([row()])[0], True)
-        network.update(candidates([row("172.22.8.4")])[0], True)
+        network = NetworkInfo(); network.update(candidates([row()]))
+        network.update(candidates([row("172.22.8.4")]))
         self.assertEqual(network.public()["urls"], ["http://172.22.8.4:8765"])
-    def test_firewall_unknown_does_not_hide_address(self):
-        network = NetworkInfo(); c = candidates([row()])[0]
-        network.update(c, False, "configuration not confirmed")
-        self.assertEqual(network.public()["urls"], [c.url])
-        self.assertIs(network.public()["firewall_configured"], False)
+    def test_address_hints_only(self):
+        network = NetworkInfo()
+        network.update(candidates([row()]), "available")
+        self.assertEqual(network.public(), {"urls": ["http://10.23.40.5:8765"],
+                                           "address_detected": True, "message": "available"})
     def test_failed_discovery_preserves_address_without_expiry(self):
-        network = NetworkInfo(); c = candidates([row()])[0]; network.update(c, True)
+        network = NetworkInfo(); c = candidates([row()])[0]; network.update([c])
         network.discovery_failed()
         self.assertEqual(network.public()["urls"], [c.url])
         self.assertIn("上次检测", network.public()["message"])
     def test_public_profile_does_not_hide_address(self):
         network = NetworkInfo(); c = candidates([row(profile="Public")])[0]
-        network.update(c, True)
+        network.update([c])
         self.assertEqual(network.public()["urls"], [c.url])
     def test_no_adapters_clears_stale_address_and_recovers(self):
         network = NetworkInfo(); c = candidates([row()])[0]
-        network.update(c, True); network.update(None, True)
+        network.update([c]); network.update([])
         self.assertEqual(network.public()["urls"], [])
-        network.update(c, True)
+        network.update([c])
         self.assertEqual(network.public()["urls"], [c.url])
 
 
@@ -558,15 +557,15 @@ class HTTPTests(unittest.TestCase):
                         {"Sec-Fetch-Site": "none"}):
             with self.subTest(headers=headers):
                 self.assertEqual(self.request("/api/state", headers=headers)[0], 200)
-    def test_lan_request_works_without_network_or_firewall_confirmation(self):
+    def test_lan_request_works_without_network_confirmation(self):
         native_setup = Handler.setup
         def setup(handler):
             native_setup(handler)
             handler.client_address = ("10.77.88.9", handler.client_address[1])
         identity = next(iter(self.catalog.entries))
         with patch.object(Handler, "setup", new=setup):
-            for selected in (None, candidates([row(profile="Public")])[0], candidates([row()])[0]):
-                self.server.network.update(selected, False)
+            for selected in ([], candidates([row(profile="Public")]), candidates([row()])):
+                self.server.network.update(selected)
                 self.server.network.discovery_failed()
                 for path in ("/", "/app.js", "/style.css", "/api/state", "/image/" + identity):
                     with self.subTest(selected=selected, path=path):
@@ -574,7 +573,7 @@ class HTTPTests(unittest.TestCase):
                         self.assertEqual(status, 200)
                         if path.startswith("/image/"): self.assertEqual(data, png())
     def test_network_discovery_failure_does_not_interrupt_sse(self):
-        self.server.network.update(candidates([row()])[0], True)
+        self.server.network.update(candidates([row()]))
         c = http.client.HTTPConnection("127.0.0.1", self.port, timeout=4)
         c.request("GET", "/events", headers={"Sec-Fetch-Site": "cross-site"})
         response = c.getresponse(); self.assertEqual(response.status, 200)
@@ -654,12 +653,9 @@ class WindowsTests(unittest.TestCase):
             self.assertEqual(len(catalog.entries), 1)
             self.assertEqual(catalog.read(next(iter(catalog.entries)))[1], png())
     def test_powershell_discovery_readonly(self):
-        from windows import powershell
-        result = powershell("network.ps1", "-Program", sys.executable)
+        result = windows.discover_network()
+        self.assertEqual(set(result), {"adapters"})
         self.assertIsInstance(result["adapters"], list)
-        self.assertIsNone(result["firewall_ok"])
-        checked = powershell("network.ps1", "-Program", sys.executable, "-CheckFirewall")
-        self.assertIsInstance(checked["firewall_ok"], bool)
 
 
 if __name__ == "__main__": unittest.main(verbosity=2)

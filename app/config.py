@@ -8,13 +8,13 @@ from pathlib import Path
 PORT = 8765
 DEFAULTS = {
     "screenshot_folder": "",
+    "autostart": True,
     "port": PORT,
     "scan_interval": 0.5,
     "settle_seconds": 0.35,
     "show_all_images": True,
     "max_images": 200,
     "max_image_mb": 32,
-    "preferred_adapter": "",
 }
 
 
@@ -29,8 +29,9 @@ def validate(raw):
     out = {**DEFAULTS, **{k: v for k, v in raw.items() if k in DEFAULTS}}
     if out["port"] != PORT or isinstance(out["port"], bool):
         raise ValueError("本程序的服务端口固定为 8765。")
-    if not isinstance(out["show_all_images"], bool):
-        raise ValueError("show_all_images 必须是 true 或 false。")
+    for key in ("show_all_images", "autostart"):
+        if not isinstance(out[key], bool):
+            raise ValueError(f"{key} 必须是 true 或 false。")
     for key, low, high in [("scan_interval", 0.2, 5), ("settle_seconds", 0.2, 10),
                            ("max_images", 1, 1000), ("max_image_mb", 1, 128)]:
         x = out[key]
@@ -39,9 +40,8 @@ def validate(raw):
     for key in ["max_images", "max_image_mb"]:
         if not isinstance(out[key], int):
             raise ValueError(f"{key} 必须是整数。")
-    for key in ["screenshot_folder", "preferred_adapter"]:
-        if not isinstance(out[key], str):
-            raise ValueError(f"{key} 必须是字符串。")
+    if not isinstance(out["screenshot_folder"], str):
+        raise ValueError("screenshot_folder 必须是字符串。")
     return out
 
 

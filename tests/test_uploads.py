@@ -3,15 +3,17 @@ import http.client
 import io
 import json
 import socket
+import struct
 import tempfile
 import threading
 import time
 import unittest
+import zlib
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from unittest.mock import Mock, patch
 
-from test_gallery import Catalog, FIXTURES, GalleryServer, Handler, NetworkInfo, fingerprint, png
+from test_gallery import Catalog, FIXTURES, GalleryServer, Handler, NetworkInfo, chunk, fingerprint, png
 from uploads import UploadError, UploadStore
 
 
@@ -64,6 +66,40 @@ class UploadHTTPTests(unittest.TestCase):
         code, body = self.request('/image/' + photo.id, 'GET', headers={})
         self.assertEqual(code, 200); self.assertEqual(body, data)
         self.assertEqual(photo.path.read_bytes(), data)
+
+    def test_large_photo_upload_catalog_and_original(self):
+        # A complete 54-megapixel, one-bit grayscale PNG, with a filter byte per row.
+        w, h = 9000, 6000
+        header = struct.pack(">IIBBBBB", w, h, 1, 0, 0, 0, 0)
+        pixels = zlib.compress(bytes((1 + w // 8) * h))
+        data = (b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", header) + chunk(b"IDAT", pixels)
+                + chunk(b"IEND", b""))
+        self.assertEqual(self.request(body=data)[0], 201)
+        self.scan(self.store.catalog)
+        photo, = self.store.catalog.snapshot()["images"]
+        self.assertEqual((photo["width"], photo["height"]), (w, h))
+        self.assertEqual(self.request(photo["url"], "GET", headers={}), (200, data))
+
+    def test_multi_picture_jpeg_keeps_auxiliary_data(self):
+        primary = (FIXTURES / "baseline.jpg").read_bytes()
+        extra = (FIXTURES / "progressive.jpeg").read_bytes()
+        data = primary + b"\0\0" + extra
+        self.assertEqual(self.request(body=data)[0], 201)
+        self.scan(self.store.catalog)
+        photo, = self.store.catalog.snapshot()["images"]
+        self.assertEqual(self.request(photo["url"], "GET", headers={}), (200, data))
+        for invalid in (primary + b"junk", data[:-1]):
+            self.assertEqual(self.request(body=invalid)[0], 422)
+
+    def test_side_limit_and_incomplete_jpeg_have_distinct_messages(self):
+        code, body = self.request(body=png(width=32769))
+        self.assertEqual(code, 422)
+        self.assertIn("32769 × 1", json.loads(body)["error"])
+        code, body = self.request(body=(FIXTURES / "baseline.jpg").read_bytes()[:-2])
+        self.assertEqual(code, 422)
+        self.assertIn("不完整", json.loads(body)["error"])
+        self.assertNotIn("像素", json.loads(body)["error"])
+        self.assertFalse(list(self.store.root.iterdir()))
 
     def test_all_supported_real_fixtures_and_content_sniffing(self):
         for p in sorted(FIXTURES.iterdir()):

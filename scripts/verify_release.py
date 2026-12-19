@@ -20,7 +20,7 @@ def main():
     assert exe[pe:pe+4] == b'PE\x00\x00'
     assert struct.unpack_from('<H', exe, pe+4)[0] == 0x8664
     assert struct.unpack_from('<H', exe, pe+24)[0] == 0x20b
-    assert struct.unpack_from('<H', exe, pe+24+68)[0] == 3  # Windows console
+    assert struct.unpack_from('<H', exe, pe+24+68)[0] == 2  # Windows GUI
     payload = (ROOT / 'launcher/payload.zip').read_bytes()
     assert exe.count(payload) == 1, 'EXE does not embed current payload exactly once'
     checked = 0
@@ -31,6 +31,7 @@ def main():
             checked += 1
         assert b'1.0.6' in z.read('app/web/index.html')
         assert 'app/uploads.py' in z.namelist()
+        assert 'app/desktop.py' in z.namelist()
         assert 'tests/test_uploads.py' in z.namelist()
     from build_release import RUNTIME_HASH
     official = (ROOT / 'build/python-runtime.zip').read_bytes()
@@ -45,7 +46,7 @@ def main():
             else:
                 assert actual == z.read(item), item.filename
             runtime_files += 1
-    result = {'passed': True, 'target':'Windows x64 console (PE32+)',
+    result = {'passed': True, 'target':'Windows x64 GUI (PE32+)',
               'exe_sha256':sha(exe), 'exe_bytes':len(exe),
               'payload_sha256':sha(payload), 'payload_files_match_source':checked,
               'official_runtime_sha256':sha(official), 'runtime_files_checked':runtime_files,

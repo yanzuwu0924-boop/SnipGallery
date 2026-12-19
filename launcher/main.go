@@ -3,7 +3,6 @@ package main
 
 import (
     "archive/zip"
-    "bufio"
     "bytes"
     "crypto/sha256"
     _ "embed"
@@ -13,7 +12,6 @@ import (
     "io"
     "os"
     "os/exec"
-    "os/signal"
     "path/filepath"
     "strings"
 )
@@ -81,33 +79,36 @@ func unpack(base string) (string, error) {
     return root, nil
 }
 
+var prepareCommand = func(cmd *exec.Cmd) {}
+var reportError = func(text string) { fmt.Fprintln(os.Stderr, text) }
+
 func run() int {
     local := os.Getenv("LOCALAPPDATA")
-    if local == "" { fmt.Println("LOCALAPPDATA is not set. Please use a normal Windows user account."); return 1 }
-    fmt.Println("SnipGallery 1.0.6 - preparing local screenshot gallery...")
+    if local == "" { reportError("无法找到本地应用数据目录。"); return 1 }
     root, err := unpack(filepath.Join(local, "SnipGallery"))
-    if err != nil { fmt.Println("Cannot prepare program:", err); return 1 }
+    if err != nil { reportError("无法解包图库程序：" + err.Error()); return 1 }
     script := filepath.Join(root, "app", "main.py")
     args := append([]string{script}, os.Args[1:]...)
     cmd := exec.Command(filepath.Join(root, "runtime", "python.exe"), args...)
-    cmd.Dir, cmd.Stdin, cmd.Stdout, cmd.Stderr = root, os.Stdin, os.Stdout, os.Stderr
-    // Windows broadcasts Ctrl+C to both parent and child. Let Python clean up.
-    interrupts := make(chan os.Signal, 2)
-    signal.Notify(interrupts, os.Interrupt)
-    defer signal.Stop(interrupts)
+    cmd.Dir = root
+    // Login must launch the installed EXE, not the versioned Python cache.
+    if exe, err := os.Executable(); err == nil {
+        cmd.Env = append(os.Environ(), "SNIPGALLERY_EXE="+exe)
+    }
+    for _, arg := range os.Args[1:] {
+        if arg == "--self-test" || arg == "--diagnose" || arg == "--help" {
+            cmd.Stdout, cmd.Stderr = os.Stdout, os.Stderr
+        }
+    }
+    prepareCommand(cmd)
     err = cmd.Run()
     if err == nil { return 0 }
     var exit *exec.ExitError
     if errors.As(err, &exit) { return exit.ExitCode() }
-    fmt.Println("Cannot start bundled Python:", err)
+    reportError("无法启动内置 Python：" + err.Error())
     return 1
 }
 
 func main() {
-    code := run()
-    if code != 0 {
-        fmt.Println("Press Enter to close...")
-        bufio.NewReader(os.Stdin).ReadString('\n')
-    }
-    os.Exit(code)
+    os.Exit(run())
 }

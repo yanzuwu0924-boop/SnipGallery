@@ -10,7 +10,7 @@ const script = fs.readFileSync(path.join(root, 'app.js'), 'utf8');
 const image = i => ({ id: String(i).padStart(32, '0'), url: '/image/' + String(i).padStart(32, '0'),
   width: 600, height: 400, mime: 'image/png', time: i });
 const snapshot = (images = [], version = 1, session = 'session') => ({ images, version, session,
-  network: { urls: [], message: '仅本机', address_detected: false, firewall_configured: null }, error: '', skipped: 0, max_images: 0 });
+  network: { urls: [], message: '仅本机', address_detected: false }, error: '', skipped: 0, max_images: 0 });
 const tick = () => new Promise(resolve => setImmediate(resolve));
 
 async function harness(initial = snapshot(), options = {}) {
@@ -119,7 +119,7 @@ test('skipped files show specific reasons and local diagnostic command', async (
       skip_reasons:{'无法读取，请检查权限或文件占用':1,'图片格式或完整性校验未通过':1}});
     assert.match(h.q('#warning').textContent,/无法读取/);
     assert.match(h.q('#warning').textContent,/完整性校验/);
-    assert.match(h.q('#warning').textContent,/输入 I/);
+    assert.match(h.q('#warning').textContent,/图片诊断/);
     assert.equal(h.q('#warning').hidden,false);
   } finally { h.close(); }
 });
@@ -160,7 +160,7 @@ test('network diagnostic failure keeps rendered images and updates the hint', as
   const h = await harness(snapshot([image(1)])); try {
     const tile = h.q('.tile');
     h.emit({...snapshot([image(1)]), network:{urls:['http://10.23.40.5:8765'],
-      address_detected:true,firewall_configured:false,message:'地址重新检测暂时失败，服务继续运行'}});
+      address_detected:true,message:'地址重新检测暂时失败，服务继续运行'}});
     assert.equal(h.q('.tile'),tile);
     assert.equal(h.q('#count').textContent,'1');
     assert.match(h.q('#network-detail').textContent,/服务继续运行/);
@@ -195,7 +195,7 @@ test('photo picker uses compatible MIME types, multiple, and a direct tap', asyn
     assert.equal(clicks,1);assert.equal(input.multiple,true);
     assert.equal(input.accept,'image/jpeg,image/png,image/webp');
     assert.equal(input.hasAttribute('capture'),false);
-    assert.match(h.q('#upload-hint').textContent,/32 MB/);
+    assert.match(h.q('#upload-hint').textContent,/32 MiB/);
     assert.match(h.q('#upload-hint').textContent,/与电脑截图保存到同一文件夹/);
   } finally {h.close();}
 });
@@ -240,6 +240,8 @@ test('zero and oversized photos fail before transport without blocking next vali
     assert.equal(x.requests.length,1);x.requests[0].finish();await tick();await tick();
     assert.match(h.q('#upload-status').textContent,/已上传 1 \/ 3/);
     assert.equal(h.q('#upload-errors').children.length,2);
+    assert.match(h.q('#upload-errors').children[0].textContent,/文件为空/);
+    assert.match(h.q('#upload-errors').children[1].textContent,/超过单张上限 4 字节/);
   }finally{h.close();}
 });
 test('transport failure and invalid response never claim successful upload', async () => {

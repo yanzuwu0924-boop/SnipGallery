@@ -6,7 +6,7 @@ import time
 import uuid
 from pathlib import Path
 
-from images import Catalog, inspect_image
+from images import Catalog, ImageProblem, inspect_image
 
 
 class UploadError(Exception):
@@ -30,7 +30,7 @@ class UploadStore:
     def receive(self, stream, length, connection, *, publish_guard=None):
         """Keep incomplete files invisible; publish only fully validated bytes."""
         if not 0 < length <= self.limit:
-            raise UploadError(413, f"单张照片需大于 0 字节且不超过 {self.limit // (1024 * 1024)} MB。")
+            raise UploadError(413, f"单张照片需大于 0 字节且不超过 {self.limit // (1024 * 1024)} MiB。")
         if self.root.resolve(strict=True) != self.root:
             raise OSError("upload directory was replaced")
         fd, temporary = tempfile.mkstemp(prefix="incoming-", suffix=".part", dir=self.root)
@@ -60,8 +60,11 @@ class UploadStore:
                     raise UploadError(415, "请选择 JPG、PNG 或 WEBP 图片。HEIC/HEIF 请从“照片图库”选择，或先导出为 JPG。")
                 try:
                     inspect_image(data, extension)
+                except ImageProblem as exc:
+                    raise UploadError(422, str(exc)) from exc
                 except ValueError as exc:
-                    raise UploadError(422, "照片不完整、格式不支持或超过 5000 万像素，请换一张图片。") from exc
+                    kind = {".jpg": "JPEG", ".png": "PNG", ".webp": "WebP"}[extension]
+                    raise UploadError(422, f"{kind} 文件结构校验失败，请重新导出图片后再试。") from exc
                 os.fsync(f.fileno())
             # The server keeps a folder change and the final publication atomic.
             # An upload started before a folder switch must be retried, not

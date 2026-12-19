@@ -22,7 +22,7 @@
     $("upload").disabled = uploading || !uploadConfig.enabled;
     $("retry-upload").disabled = uploading || !uploadConfig.enabled;
     $("upload-hint").textContent = uploadConfig.enabled
-      ? "与电脑截图保存到同一文件夹 · 可多选 · JPG / PNG / WEBP · 单张 ≤ " + Math.floor(uploadConfig.max_bytes / 1048576) + " MB"
+      ? "与电脑截图保存到同一文件夹 · 可多选 · JPG / PNG / WEBP · 单张 ≤ " + (uploadConfig.max_bytes / 1048576) + " MiB"
       : "上传暂不可用，请查看电脑程序窗口；截图浏览不受影响。";
     const key = data.session + ":" + data.version;
     $("scope").textContent = data.max_images > 0 ? "最新 " + data.max_images + " 个文件" : "全部图片 · 最新在前";
@@ -33,7 +33,7 @@
       const reasons = Object.entries(data.skip_reasons || {}).map(([reason, count]) => reason + "：" + count + " 个");
       notices.push(data.skipped + " 个文件暂未显示。" +
         (reasons.length ? reasons.join("；") + "。" : "") +
-        "在电脑程序窗口输入 I 并回车，可查看具体原因。");
+        "在电脑窗口点击“图片诊断”可查看具体原因。");
     }
     $("warning").textContent = notices.join(" ");
     $("warning").hidden = notices.length === 0;
@@ -156,7 +156,11 @@
         $("upload-progress").value = 0;
         $("upload-status").textContent = "正在上传 " + (index + 1) + " / " + files.length + "：" + file.name;
         try {
-          if (!file.size || file.size > uploadConfig.max_bytes) throw new Error("文件为空或超过单张大小限制。");
+          if (!file.size) throw new Error("文件为空，请重新选择照片。");
+          if (file.size > uploadConfig.max_bytes) {
+            throw new Error("文件大小为 " + file.size.toLocaleString() + " 字节，超过单张上限 " +
+              uploadConfig.max_bytes.toLocaleString() + " 字节。");
+          }
           await sendPhoto(file, index + 1, files.length);
           saved++;
           refresh();

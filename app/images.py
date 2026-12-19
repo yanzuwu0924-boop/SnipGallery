@@ -10,7 +10,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 EXTENSIONS = {".png", ".jpg", ".jpeg", ".webp"}
-MAX_PIXELS = 50_000_000
+MAX_SIDE = 32768
 SKIP_REASONS = {
     "linked": "链接或特殊文件",
     "empty": "文件尚无内容",
@@ -21,9 +21,15 @@ SKIP_REASONS = {
 }
 
 
+class ImageProblem(ValueError):
+    """A validation error with a user-facing message safe to send to the browser."""
+
+
 def dimensions(w, h):
-    if not (0 < w <= 32768 and 0 < h <= 32768 and w * h <= MAX_PIXELS):
-        raise ValueError("image dimensions exceed limit")
+    if w <= 0 or h <= 0:
+        raise ImageProblem("图片的宽度或高度为零，请重新导出图片。")
+    if max(w, h) > MAX_SIDE:
+        raise ImageProblem(f"图片尺寸为 {w} × {h}，宽和高均不能超过 {MAX_SIDE} 像素。")
     return w, h
 
 
@@ -69,7 +75,7 @@ def inspect_png(data):
     dimensions(w, h)
     allowed = {0: (1, 2, 4, 8, 16), 2: (8, 16), 3: (1, 2, 4, 8), 4: (8, 16), 6: (8, 16)}
     if depth not in allowed.get(color, ()) or comp or filt or interlace not in (0, 1):
-        raise ValueError("unsupported PNG header")
+        raise ImageProblem("暂不支持此 PNG 编码，请重新导出为标准 PNG 或 JPG。")
     if color == 3 and not palette:
         raise ValueError("missing PNG palette")
     channels = {0: 1, 2: 3, 3: 1, 4: 2, 6: 4}[color]
@@ -83,22 +89,40 @@ def inspect_png(data):
             expected += ph * (1 + (pw * channels * depth + 7) // 8)
     # Bound decompression memory and reject truncated streams/decompression bombs.
     decoder, count = zlib.decompressobj(), 0
-    for part in compressed:
-        while part:
-            chunk = decoder.decompress(part, min(1024 * 1024, expected - count + 1))
-            count += len(chunk)
-            if count > expected:
-                raise ValueError("oversized PNG stream")
-            part = decoder.unconsumed_tail
+    for payload in compressed:
+        # Limit both the output buffer and zlib's copies of unconsumed input.
+        for offset in range(0, len(payload), 65536):
+            part = payload[offset:offset + 65536]
+            while part:
+                chunk = decoder.decompress(part, min(1024 * 1024, expected - count + 1))
+                count += len(chunk)
+                if count > expected:
+                    raise ValueError("oversized PNG stream")
+                part = decoder.unconsumed_tail
     if not decoder.eof or decoder.unused_data or count != expected:
         raise ValueError("incomplete PNG pixel stream")
     return "image/png", w, h
 
 
 def inspect_jpeg(data):
-    if not data.startswith(b"\xff\xd8"):
+    # Multi-picture JPEGs can contain an additional JPEG after the main image.
+    # Validate each frame, keep all original bytes and display the primary size.
+    primary, pos = _jpeg_frame(data, 0)
+    while pos < len(data):
+        while pos < len(data) and data[pos] == 0:
+            pos += 1
+        if pos == len(data):
+            break
+        if not data.startswith(b"\xff\xd8", pos):
+            raise ImageProblem("JPEG 主图后含有无法识别的附加数据，请导出为普通 JPG 后重试。")
+        _, pos = _jpeg_frame(data, pos)
+    return "image/jpeg", *primary
+
+
+def _jpeg_frame(data, start):
+    if not data.startswith(b"\xff\xd8", start):
         raise ValueError("not JPEG")
-    pos, size, scans = 2, None, 0
+    pos, size, scans = start + 2, None, 0
     while pos < len(data):
         if data[pos] != 255:
             raise ValueError("invalid JPEG marker")
@@ -109,8 +133,8 @@ def inspect_jpeg(data):
         marker = data[pos]
         pos += 1
         if marker == 0xd9:
-            if size and scans and pos == len(data):
-                return "image/jpeg", *size
+            if size and scans:
+                return size, pos
             raise ValueError("invalid JPEG EOI")
         if marker in (0, 0xd8) or 0xd0 <= marker <= 0xd7:
             raise ValueError("unexpected JPEG marker")
@@ -121,6 +145,8 @@ def inspect_jpeg(data):
         length = int.from_bytes(data[pos:pos + 2], "big")
         if length < 2 or pos + length > len(data):
             break
+        if marker in (0xc3, 0xc5, 0xc6, 0xc7, 0xc9, 0xca, 0xcb, 0xcd, 0xce, 0xcf):
+            raise ImageProblem("暂不支持此 JPEG 编码，请导出为普通 JPG 后重试。")
         if marker in (0xc0, 0xc1, 0xc2):
             if length < 8:
                 raise ValueError("invalid JPEG SOF")
@@ -133,18 +159,18 @@ def inspect_jpeg(data):
             while pos < len(data):
                 at = data.find(b"\xff", pos)
                 if at < 0 or at + 1 >= len(data):
-                    raise ValueError("unfinished JPEG scan")
+                    raise ImageProblem("JPEG 的图像数据不完整，请重新导出或选择原图。")
                 nxt = at + 1
                 while nxt < len(data) and data[nxt] == 255:
                     nxt += 1
                 if nxt >= len(data):
-                    raise ValueError("unfinished JPEG marker")
+                    raise ImageProblem("JPEG 的结束标记不完整，请重新导出或选择原图。")
                 if data[nxt] == 0 or 0xd0 <= data[nxt] <= 0xd7:
                     pos = nxt + 1
                 else:
                     pos = at
                     break
-    raise ValueError("unfinished JPEG")
+    raise ImageProblem("JPEG 文件不完整，未找到有效的结束标记，请重新选择原图。")
 
 
 def inspect_webp(data):
@@ -309,7 +335,7 @@ class Catalog:
                     except OSError as e:
                         reject(path, "read_failed", str(e))
         except OSError:
-            error = "截图目录暂时无法访问，正在自动重试；也可在电脑窗口输入 D 重新选择。"
+            error = "截图目录暂时无法访问，正在自动重试。也可在电脑窗口点击“更换目录”。"
         files.sort(key=lambda x: (x[1].st_mtime_ns, x[0].name), reverse=True)
         # Zero means the whole folder, including older images. Sorting only
         # affects display order. A finite cap remains an explicit opt-in.

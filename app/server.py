@@ -236,7 +236,7 @@ class Handler(BaseHTTPRequestHandler):
             self.upload_reply(503, "上传目录暂不可用，请查看电脑程序窗口；截图浏览不受影响。")
             return
         # A deliberate same-page request, not a form submission. This does not
-        # inspect IP/Host/Origin or depend on network discovery/firewall status.
+        # inspect IP/Host/Origin or depend on network discovery.
         if self.headers.get("X-SnipGallery-Upload") != "1":
             self.upload_reply(400, "请使用图库网页的“上传照片”按钮。")
             return
@@ -246,7 +246,7 @@ class Handler(BaseHTTPRequestHandler):
             return
         length = int(lengths[0])
         if not 0 < length <= uploads.limit:
-            self.upload_reply(413, f"单张照片需大于 0 字节且不超过 {uploads.limit // (1024 * 1024)} MB。")
+            self.upload_reply(413, f"单张照片需大于 0 字节且不超过 {uploads.limit // (1024 * 1024)} MiB。")
             return
         if not self.server.upload_slots.acquire(blocking=False):
             self.upload_reply(503, "其他照片正在上传，请稍后重试。")

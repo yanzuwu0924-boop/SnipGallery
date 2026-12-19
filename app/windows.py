@@ -4,21 +4,54 @@ from ctypes import wintypes as w
 import json
 import os
 import subprocess
-import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
+RUN_KEY = r"Software\Microsoft\Windows\CurrentVersion\Run"
+RUN_NAME = "SnipGallery"
 
 
-def powershell(script, *args, timeout=20):
+def login_command(executable, custom_config=None):
+    """Quote the actual launcher even when the current path has no spaces."""
+    exe = Path(executable)
+    if not exe.is_absolute() or exe.suffix.lower() != ".exe" or not exe.is_file():
+        raise ValueError("启动程序路径无效，请从固定位置打开 SnipGallery.exe。")
+    command = f'"{exe}"'
+    if custom_config is not None:
+        command += " " + subprocess.list2cmdline(["--config", str(custom_config.resolve())])
+    if len(command.encode("utf-16-le")) // 2 > 260:
+        raise ValueError("启动路径过长，请将程序移到较短的路径后重试。")
+    return command
+
+
+def set_login_command(command):
+    """Change only this user's SnipGallery entry. Return the old value for rollback."""
+    import winreg
+    try:
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, RUN_KEY) as key:
+            previous, kind = winreg.QueryValueEx(key, RUN_NAME)
+            if kind != winreg.REG_SZ:
+                raise ValueError("同名启动项类型异常，未修改。")
+    except FileNotFoundError:
+        previous = None
+    if previous != command:
+        with winreg.CreateKeyEx(winreg.HKEY_CURRENT_USER, RUN_KEY, 0, winreg.KEY_SET_VALUE) as key:
+            if command is None:
+                winreg.DeleteValue(key, RUN_NAME)
+            else:
+                winreg.SetValueEx(key, RUN_NAME, 0, winreg.REG_SZ, command)
+    return previous
+
+
+def discover_network():
     exe = Path(os.environ.get("SystemRoot", r"C:\Windows")) / "System32/WindowsPowerShell/v1.0/powershell.exe"
     try:
         result = subprocess.run([str(exe), "-NoLogo", "-NoProfile", "-NonInteractive",
-                                 "-ExecutionPolicy", "Bypass", "-File", str(ROOT / "scripts" / script), *args],
-                                stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=timeout,
+                                 "-ExecutionPolicy", "Bypass", "-File", str(ROOT / "scripts/network.ps1")],
+                                stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=15,
                                 creationflags=0x08000000)
     except subprocess.SubprocessError as e:
-        raise RuntimeError("Windows 网络/防火墙检测超时，将自动重试。") from e
+        raise RuntimeError("Windows 网络检测超时，将自动重试。") from e
     if result.returncode:
         raise RuntimeError(result.stderr.decode("utf-8-sig", errors="replace").strip() or "PowerShell 执行失败")
     return json.loads(result.stdout.decode("utf-8-sig"))
@@ -35,7 +68,7 @@ class _BrowseInfo(ctypes.Structure):
                 ("lParam", ctypes.c_ssize_t), ("iImage", ctypes.c_int)]
 
 
-def _pick_folder_native():
+def _pick_folder_native(owner=None):
     shell = ctypes.WinDLL("shell32", use_last_error=True)
     # WinDLL with explicit prototypes also handles the two void-returning COM
     # cleanup functions correctly; OleDLL assumes an HRESULT return by default.
@@ -59,8 +92,8 @@ def _pick_folder_native():
         # BIF_RETURNONLYFSDIRS | BIF_EDITBOX | BIF_NEWDIALOGSTYLE | BIF_NONEWFOLDERBUTTON
         # A c_wchar array is not accepted as a Structure c_wchar_p field.
         # Keep 'name' alive while the Shell writes through this explicit pointer.
-        info = _BrowseInfo(None, None, ctypes.cast(name, w.LPWSTR),
-                           "选择 Snipaste 当前自动保存截图的文件夹", 0x251, None, 0, 0)
+        info = _BrowseInfo(owner, None, ctypes.cast(name, w.LPWSTR),
+                           "选择 Snipaste 截图和网页上传共用的图片文件夹", 0x251, None, 0, 0)
         pidl = shell.SHBrowseForFolderW(ctypes.byref(info))
         if not pidl:
             return None
@@ -118,38 +151,3 @@ def open_image(path):
     finally:
         if handle is not None:
             kernel.CloseHandle(handle)
-
-
-def install_firewall():
-    """Elevate only the firewall helper, never the gallery server."""
-    from ctypes import wintypes as w
-    class ShellExecuteInfo(ctypes.Structure):
-        _fields_ = [("cbSize", w.DWORD), ("fMask", w.ULONG), ("hwnd", w.HWND),
-                    ("lpVerb", w.LPCWSTR), ("lpFile", w.LPCWSTR), ("lpParameters", w.LPCWSTR),
-                    ("lpDirectory", w.LPCWSTR), ("nShow", ctypes.c_int), ("hInstApp", w.HINSTANCE),
-                    ("lpIDList", ctypes.c_void_p), ("lpClass", w.LPCWSTR), ("hkeyClass", w.HKEY),
-                    ("dwHotKey", w.DWORD), ("hIcon", w.HANDLE), ("hProcess", w.HANDLE)]
-    shell, kernel = ctypes.WinDLL("shell32", use_last_error=True), ctypes.WinDLL("kernel32", use_last_error=True)
-    shell.ShellExecuteExW.argtypes = [ctypes.POINTER(ShellExecuteInfo)]
-    shell.ShellExecuteExW.restype = w.BOOL
-    kernel.WaitForSingleObject.argtypes = [w.HANDLE, w.DWORD]
-    kernel.GetExitCodeProcess.argtypes = [w.HANDLE, ctypes.POINTER(w.DWORD)]
-    kernel.CloseHandle.argtypes = [w.HANDLE]
-    exe = Path(os.environ.get("SystemRoot", r"C:\Windows")) / "System32/WindowsPowerShell/v1.0/powershell.exe"
-    params = subprocess.list2cmdline(["-NoLogo", "-NoProfile", "-NonInteractive", "-WindowStyle", "Hidden",
-                                     "-ExecutionPolicy", "Bypass",
-                                     "-File", str(ROOT / "scripts/firewall.ps1"),
-                                     "-Program", sys.executable])
-    info = ShellExecuteInfo()
-    info.cbSize, info.fMask, info.lpVerb = ctypes.sizeof(info), 0x40, "runas"
-    info.lpFile, info.lpParameters, info.nShow = str(exe), params, 0  # SW_HIDE, UAC stays visible
-    if not shell.ShellExecuteExW(ctypes.byref(info)):
-        return False
-    try:
-        # UAC is interactive; this runs only at startup or on the user's F command.
-        if kernel.WaitForSingleObject(info.hProcess, 30000) != 0:
-            return False
-        code = w.DWORD()
-        return bool(kernel.GetExitCodeProcess(info.hProcess, ctypes.byref(code))) and code.value == 0
-    finally:
-        kernel.CloseHandle(info.hProcess)

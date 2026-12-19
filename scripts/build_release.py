@@ -69,7 +69,7 @@ def main():
     payload()
     if args.payload_only: return
     env = dict(os.environ, GOOS="windows", GOARCH="amd64", CGO_ENABLED="0", GO111MODULE="off")
-    subprocess.run([args.go, "build", "-trimpath", "-ldflags=-s -w -buildid=", "-o", str(ROOT / "SnipGallery.exe"), "main.go"],
+    subprocess.run([args.go, "build", "-trimpath", "-ldflags=-H=windowsgui -s -w -buildid=", "-o", str(ROOT / "SnipGallery.exe"), "."],
                    cwd=ROOT / "launcher", env=env, check=True)
     print("Built:", ROOT / "SnipGallery.exe")
 
