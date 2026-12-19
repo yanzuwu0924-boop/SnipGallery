@@ -1,0 +1,38 @@
+{
+  "passed": true,
+  "initial_images": 200,
+  "new_images": 20,
+  "max_displayed": 220,
+  "show_all_images": true,
+  "originals_unchanged": true,
+  "sse_limit_enforced": 8,
+  "state_works_at_sse_limit": true,
+  "latency_seconds": {
+    "min": 1.0,
+    "median": 1.005,
+    "max": 1.201,
+    "samples": [
+      1.012,
+      1.0,
+      1.005,
+      1.001,
+      1.006,
+      1.0,
+      1.009,
+      1.001,
+      1.008,
+      1.001,
+      1.009,
+      1.0,
+      1.008,
+      1.002,
+      1.007,
+      1.201,
+      1.005,
+      1.0,
+      1.007,
+      1.001
+    ]
+  },
+  "measurement": "Linux loopback: completed file write to received SSE gallery event; not Wi-Fi or Safari"
+}

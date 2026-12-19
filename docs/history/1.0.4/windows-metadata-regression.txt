@@ -1,0 +1,7 @@
+Windows metadata regression (Linux simulation; not a Windows execution)
+Exact v1.0.2 source loaded from the previously delivered ZIP.
+Model: DirEntry identity/link fields zero; lstat/fstat ctime differ; birthtime matches.
+1.0.2: visible=0, skipped=1
+  exact failure: file replaced while opening
+1.0.3: visible=1, skipped=0
+  original bytes match: PASS

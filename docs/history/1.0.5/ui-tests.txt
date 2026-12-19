@@ -1,0 +1,32 @@
+✔ empty state and initial fetch (99.178993ms)
+✔ whole-folder mode renders over 200 images and labels the scope (91.602787ms)
+✔ newest first, native images, no file labels (15.868083ms)
+✔ SSE adds image without recreating existing nodes (14.872137ms)
+✔ deletion removes image and closes stale preview (24.258219ms)
+✔ same version after folder replacement still refreshes (20.235096ms)
+✔ preview links original and HTTP copy explains native fallback (22.937993ms)
+✔ thumbnail size loads, changes and persists (27.128429ms)
+✔ error messages use textContent and cannot insert HTML (14.416038ms)
+✔ skipped files show specific reasons and local diagnostic command (12.364616ms)
+✔ online event refetches and replaces SSE connection (10.25158ms)
+✔ stalled SSE uses fallback polling; offline errors recover (15.321817ms)
+✔ pagehide closes SSE and BFCache pageshow restores it (18.646584ms)
+✔ polling works when EventSource is unavailable (16.964852ms)
+✔ network diagnostic failure keeps rendered images and updates the hint (18.731002ms)
+✔ photo picker uses compatible MIME types, multiple, and a direct tap (25.161035ms)
+✔ multiple photos send sequentially and only report success after saved response (14.756933ms)
+✔ partial batch failure continues and retry resends only unsuccessful files (23.370556ms)
+✔ canceling picker makes no request; the same file can be selected again (10.896492ms)
+✔ zero and oversized photos fail before transport without blocking next valid photo (10.936353ms)
+✔ transport failure and invalid response never claim successful upload (9.654475ms)
+✔ upload failure text and filenames cannot insert HTML (9.436014ms)
+✔ SSE updates during upload retain the photo queue and existing draggable nodes (10.440232ms)
+✔ unavailable upload directory disables upload while keeping existing gallery (8.022618ms)
+ℹ tests 24
+ℹ suites 0
+ℹ pass 24
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 968.471163

@@ -1,0 +1,12 @@
+{
+  "passed": true,
+  "target": "Windows x64 console (PE32+)",
+  "exe_sha256": "f6ac27cb556003b5b99490f707d503438cf34033343afb3789eda5fcdb8b875b",
+  "exe_bytes": 14925312,
+  "payload_sha256": "b6e6c6a70e68e19fe9a18dc7b8bf3452b7b9e660eb383d93bf3bf38bb17b5aac",
+  "payload_files_match_source": 70,
+  "official_runtime_sha256": "b553e7dac884469b40e0740bb527271c3378f700b427e0485835f1bb6424361c",
+  "runtime_files_checked": 38,
+  "runtime_only_adjustment": "python314._pth adds ../app; site remains disabled",
+  "windows_executed": false
+}

@@ -1,0 +1,10 @@
+{
+  "source": "https://www.python.org/ftp/python/3.14.10/python-3.14.10-embeddable-amd64.zip",
+  "sha256": "b553e7dac884469b40e0740bb527271c3378f700b427e0485835f1bb6424361c",
+  "manifest_source": "https://www.python.org/ftp/python/3.14.10/windows-3.14.10.json",
+  "manifest_sha256": "47eb0a77a09048a88fae77428122c9190eff664dc14572152b249992bf9bd680",
+  "modification": "python314._pth adds ../app; import site remains disabled",
+  "verified_for_release": "1.0.5",
+  "verified_official_zip_sha256": true,
+  "runtime_files_identical_to_supplied_1_0_4_exe": 38
+}

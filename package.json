@@ -1,0 +1,8 @@
+{
+  "name": "snipgallery",
+  "version": "1.0.6",
+  "private": true,
+  "description": "Development-only DOM tests; no npm dependencies needed to run SnipGallery",
+  "scripts": {"test": "node --test tests/ui.test.cjs"},
+  "devDependencies": {"jsdom": "26.1.0"}
+}

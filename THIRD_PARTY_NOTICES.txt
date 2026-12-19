@@ -1,0 +1,25 @@
+SnipGallery 1.0.2 third-party notices
+
+1. Python 3.14.10 embedded x64 distribution
+   Source: https://www.python.org/ftp/python/3.14.10/python-3.14.10-embeddable-amd64.zip
+   SHA256: b553e7dac884469b40e0740bb527271c3378f700b427e0485835f1bb6424361c
+   Verification: official windows-3.14.10.json SHA256 manifest.
+   License: Python Software Foundation License and included component notices.
+   See licenses/Python_LICENSE.txt (also runtime/LICENSE.txt inside EXE payload).
+   The official runtime files are redistributed unchanged except python314._pth,
+   which explicitly adds ../app to sys.path and leaves import site disabled.
+   This distribution includes CPython's bundled DLLs and their upstream notices.
+
+2. Go standard library/runtime
+   The launcher is built with Go 1.27.4, GOOS=windows GOARCH=amd64 CGO_ENABLED=0.
+   Source: https://go.dev/
+   License: BSD-style license, see licenses/Go_LICENSE.txt.
+   No third-party Go modules are used.
+
+3. Development-only tools (not installed or required by this application)
+   Python unittest is used for core tests. Pillow was used only to create small,
+   synthetic test fixtures. jsdom is used only for DOM logic tests. Playwright
+   is used only by the optional real-browser test script. None is an application
+   dependency and none of their third-party code is bundled in the release.
+
+Snipaste and Goodnotes are separate products; they are not redistributed.
