@@ -1,5 +1,0 @@
-PASS: periodic address discovery makes no firewall queries
-PASS: explicit firewall diagnostic accepts TCP representation TCP
-PASS: explicit firewall diagnostic accepts TCP representation 6
-PASS: explicit firewall diagnostic does not report UDP as configured
-4 scenarios passed (mock cmdlets; not a real Windows firewall test).

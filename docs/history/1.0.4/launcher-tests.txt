@@ -1,6 +1,0 @@
-=== RUN   TestSafeName
---- PASS: TestSafeName (0.00s)
-=== RUN   TestUnpackVerifyAndTamper
---- PASS: TestUnpackVerifyAndTamper (0.71s)
-PASS
-ok  	_/workspace/scratch/694b9b3947e5/SnipGallery/launcher	0.716s

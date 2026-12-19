@@ -51,7 +51,6 @@ def main():
               'official_runtime_sha256':sha(official), 'runtime_files_checked':runtime_files,
               'runtime_only_adjustment':'python314._pth adds ../app; site remains disabled',
               'windows_executed':False}
-    (ROOT / 'docs/build-verification.json').write_text(json.dumps(result,ensure_ascii=False,indent=2)+'\n',encoding='utf-8')
     print(json.dumps(result,ensure_ascii=False,indent=2))
 
 

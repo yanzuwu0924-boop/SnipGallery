@@ -4,7 +4,7 @@
 
 **1.0.6 · Windows 10/11 x64 · MIT**
 
-[下载 Windows 版 EXE](https://raw.githubusercontent.com/yanzuwu0924-boop/SnipGallery/main/SnipGallery.exe) · [下载完整项目 ZIP](https://github.com/yanzuwu0924-boop/SnipGallery/archive/refs/heads/main.zip) · [详细使用手册](README_zh.md) · [更新记录](docs/CHANGELOG_zh.md)
+[下载 Windows 版 EXE](https://raw.githubusercontent.com/yanzuwu0924-boop/SnipGallery/main/SnipGallery.exe) · [下载完整项目 ZIP](https://github.com/yanzuwu0924-boop/SnipGallery/archive/refs/heads/main.zip) · [SHA-256 校验清单](SHA256SUMS.txt)
 
 > [!IMPORTANT]
 > 仅在可信局域网中使用。图库通过 HTTP 传输，无需登录。能连接到服务的设备都可以浏览图片和上传照片。建议选择专门用于分享的文件夹，使用完毕后关闭服务。
@@ -15,6 +15,10 @@
 2. **选择图片文件夹。** 如果你用 Snipaste，请选择它的自动保存目录，并确认 Snipaste 已开启自动保存。SnipGallery 会读取这个目录，不会改动截图软件的设置。
 3. **连接 iPad。** 如果 Windows 提示配置防火墙，请确认当前连接的是可信的专用网络。保持程序窗口打开，在 Safari 输入窗口显示的完整地址，例如 `http://192.168.1.23:8765`。请使用你电脑的实际 IP。
 4. **试截一张图。** 等图片保存完成，图库最前面就会出现新截图。点开可查看原图。
+
+之后双击即可启动。程序优先使用上次手动选择的网卡，找不到时会自动推荐可用的物理网卡。没有合适的地址时，图库仍会启动并定期重试。
+
+防火墙检测和配置在后台运行。规则缺失或仍指向旧版程序时，Windows 可能请求管理员授权。若提示防火墙未完全启用，请先开启防火墙，再输入 `R` 检查规则，必要时输入 `F` 配置。
 
 ## 在 iPad 上使用
 
@@ -47,25 +51,31 @@
 
 **新截图没出现？** 用 `I` 查看当前目录，确认截图实际保存在该目录顶层。修改 SnipGallery 的目录后，也要同步调整 Snipaste 的自动保存路径。
 
-配置默认保存在 `%LOCALAPPDATA%\SnipGallery\config.json`。从 1.0.5 升级时，旧版上传的照片仍留在原处，详见[历史照片迁移说明](README_zh.md#105-的历史照片)。
+**配置和旧照片在哪里？** 配置默认保存在 `%LOCALAPPDATA%\SnipGallery\config.json`。1.0.5 上传的照片默认保留在 `%LOCALAPPDATA%\SnipGallery\Uploads`。需要合并时，将照片复制到当前图片文件夹，遇到重名请保留两个文件或跳过。
 
 ## 开发与测试
 
 [Go 启动器](launcher/main.go) 负责解包内置运行时并启动 [Python 服务](app/main.py)。服务定期扫描目录，通过服务器发送事件（SSE）通知[网页](app/web/)更新。断线时网页会自动重连，并通过轮询补充刷新。
 
-在 Windows 上安装 Python 3.10 或更高版本后，可在项目根目录运行源码和后端测试。
+在 Windows 上使用 Python 3.10 或更高版本，在项目根目录按需执行以下命令。运行源码和重新打包是两个独立步骤。
 
 ```powershell
+# 从源码启动
 py -3 app/main.py
-```
 
-```powershell
+# 运行后端测试
 py -3 -m unittest discover -s tests -v
+
+# 运行前端测试，需要 Node.js 和 npm
+npm ci
+npm test
+
+# 重新生成并校验 SnipGallery.exe，需要 Go 1.20 或更高版本
+py -3 scripts/build_release.py
+py -3 scripts/verify_release.py
 ```
 
-修改源码后，已有的 EXE 不会自动更新。重新打包需要 Go 1.20 或更高版本。前端 DOM 测试另需 Node.js 和 npm。
-
-[构建与测试命令](README_zh.md#完整源码与构建) · [测试报告及实机验证范围](docs/TEST_REPORT_zh.md) · [文件校验清单](SHA256SUMS.txt)
+完整项目中的 `RunTests.cmd` 可用 EXE 内置的 Python 运行自测。修改源码后，请先重新打包，或直接运行上面的源码测试。
 
 ## 许可
 

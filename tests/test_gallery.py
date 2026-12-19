@@ -22,6 +22,7 @@ from config import DEFAULTS, load, save, validate, ensure_folder
 from images import Catalog, inspect_image, safe_read, fingerprint, MAX_PIXELS
 from network import NetworkInfo, candidates, automatic_choice
 from server import GalleryServer, Handler
+import main
 import windows
 
 FIXTURES = Path(__file__).parent / "fixtures"
@@ -388,6 +389,63 @@ class CatalogTests(unittest.TestCase):
         self.assertEqual(state["skip_reasons"], {"无法读取，请检查权限或文件占用": 1})
         self.assertNotIn("private-denied", json.dumps(state))
         self.assertIn("cannot be opened", self.catalog.diagnostics()["files"][0]["reason"])
+
+
+class StartupNetworkTests(unittest.TestCase):
+    wifi = row()
+    wired = row("192.168.1.8", guid="wired", alias="Ethernet", metric=30)
+
+    def run_console(self, adapters, preferred="", keys="q\r", answers=(), *,
+                    firewall=None, expected_prompts=0):
+        console = Mock()
+        console.getwch.side_effect = keys
+        discovery = {"adapters": adapters, "firewall_ok": True, **(firewall or {})}
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "config.json"
+            save(path, {**DEFAULTS, "screenshot_folder": folder, "preferred_adapter": preferred})
+            with (patch.object(main, "os", SimpleNamespace(name="nt")),
+                  patch.dict(sys.modules, {"msvcrt": console}),
+                  patch.object(windows, "powershell", return_value=discovery),
+                  patch.object(windows, "install_firewall", return_value=False) as install,
+                  patch.object(main, "GalleryServer") as server,
+                  patch.object(main, "create_gallery", return_value=(Mock(), Mock())),
+                  patch("builtins.input", side_effect=answers) as menu,
+                  patch("builtins.print")):
+                self.assertEqual(main.main(["--no-browser", "--config", str(path)]), 0)
+                server.return_value.close.assert_called_once()
+                self.assertEqual(install.call_count, expected_prompts)
+                self.assertEqual(menu.call_count, len(answers))
+                network = server.call_args.args[2]
+                if discovery.get("firewall_all_enabled") is False:
+                    self.assertIn("防火墙未完全启用", network.public()["message"])
+                return network.public()["urls"], load(path)["preferred_adapter"]
+
+    def test_disabled_or_unconfirmed_firewall_does_not_elevate(self):
+        self.run_console([self.wifi], firewall={"firewall_ok": False, "firewall_all_enabled": False})
+        self.run_console([self.wifi], firewall={"firewall_ok": False})
+
+    def test_setup_cancel_does_not_repeat_and_f_is_still_available(self):
+        self.run_console([self.wifi], keys="r\rq\r", expected_prompts=1,
+                         firewall={"firewall_ok": False, "firewall_needs_setup": True})
+        self.run_console([self.wifi], keys="f\rq\r", expected_prompts=1)
+
+    def test_multiple_adapters_start_and_refresh_without_input(self):
+        self.assertEqual(self.run_console([self.wired, self.wifi], keys="r\rq\r"),
+                         (["http://10.23.40.5:8765"], ""))
+
+    def test_saved_preference_and_temporary_fallback(self):
+        self.assertEqual(self.run_console([self.wired, self.wifi], "wired"),
+                         (["http://192.168.1.8:8765"], "wired"))
+        self.assertEqual(self.run_console([self.wifi], "wired"),
+                         (["http://10.23.40.5:8765"], "wired"))
+
+    def test_no_recommendation_still_starts(self):
+        for adapters in ([], [row(physical=False, alias="VPN")]):
+            self.assertEqual(self.run_console(adapters), ([], ""))
+
+    def test_n_opens_menu_and_saves_manual_choice(self):
+        self.assertEqual(self.run_console([self.wifi, self.wired], keys="n\rq\r", answers=["2"]),
+                         (["http://192.168.1.8:8765"], "wired"))
 
 
 class NetworkTests(unittest.TestCase):

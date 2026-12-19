@@ -25,6 +25,5 @@ try {
     exit 0
 } catch {
     Write-Host $_ -ForegroundColor Red
-    Read-Host 'Press Enter to close'
     exit 1
 }

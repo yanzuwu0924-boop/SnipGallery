@@ -39,7 +39,7 @@ def switch_folder(server, config, proposed, path):
     old_catalog.close()
 
 
-def choose_network(items, preferred, force_menu=False):
+def choose_network(items, preferred):
     print("\n检测到以下有效 IPv4 地址（用于选择推荐网址）：")
     default = automatic_choice(items, preferred)
     for i, c in enumerate(items, 1):
@@ -49,8 +49,6 @@ def choose_network(items, preferred, force_menu=False):
     if not items:
         print("  暂无可用地址。连接可信 Wi-Fi / 以太网，并在 Windows 设置中设为专用网络。")
         return None
-    if len(items) == 1 and default and not force_menu:
-        return default
     while True:
         value = input("选择编号；回车使用推荐：").strip()
         if not value:
@@ -117,31 +115,39 @@ def main(argv=None):
         print("在任务管理器中核对 PID 后关闭对应程序，再重试。程序不会自动结束其他进程。")
         return 1
     stopped = threading.Event()
-    state = {"preferred": config["preferred_adapter"], "items": [], "fw": None}
-    def detect(interactive=False, force_menu=False, check_firewall=False):
+    firewall_ok = None
+    firewall_warning = ""
+
+    def detect(*, interactive=False, check_firewall=False):
+        nonlocal firewall_ok, firewall_warning
         try:
             extra = ("-CheckFirewall",) if check_firewall else ()
             result = powershell("network.ps1", "-Program", sys.executable, *extra, timeout=15)
             items = candidates(result.get("adapters", []))
-            state["items"] = items
             if check_firewall:
-                state["fw"] = result.get("firewall_ok") is True
-            selected = automatic_choice(items, state["preferred"])
+                firewall_ok = result.get("firewall_ok") is True
+                firewall_warning = ""
+                if result.get("firewall_all_enabled") is False:
+                    firewall_warning = "Windows 防火墙未完全启用，图库可能在其他网络可访问。请开启防火墙并仅在可信局域网使用。"
             if interactive:
-                selected = choose_network(items, state["preferred"], force_menu)
+                selected = choose_network(items, config["preferred_adapter"])
                 if selected:
-                    state["preferred"] = config["preferred_adapter"] = selected.guid
+                    config["preferred_adapter"] = selected.guid
                     save(args.config, config)
+            else:
+                selected = automatic_choice(items, config["preferred_adapter"])
             if not selected:
                 detail = "暂未检测到推荐地址；输入 N 选择网卡，或等待网络恢复。"
             elif selected.profile != "Private":
                 detail = "当前网络不是专用网络；Windows 防火墙可能阻止 iPad 连接。"
-            elif state["fw"] is not True:
+            elif not firewall_ok and not firewall_warning:
                 detail = "防火墙规则未确认；如 iPad 无法连接，输入 F 配置。"
             else:
                 detail = "已检测到专用网络地址。"
+            if firewall_warning:
+                detail += firewall_warning
             previous = network.public()
-            network.update(selected, state["fw"], detail)
+            network.update(selected, firewall_ok, detail)
             current = network.public()
             if current != previous:
                 if current["urls"]:
@@ -150,18 +156,23 @@ def main(argv=None):
                 print(current["message"])
                 if not interactive and len(items) > 1:
                     print("检测到多个地址；输入 N 回车可查看并更换所用网卡。")
+            return check_firewall and result.get("firewall_needs_setup") is True
         except (OSError, RuntimeError, ValueError) as e:
             network.discovery_failed()
             print(f"地址重新检测失败：{e}；服务继续运行，将自动重试。")
+            return False
+
+    def configure_firewall():
+        if not install_firewall():
+            print("防火墙配置已取消或未成功。图库继续运行，如需重试请按 F 并回车。")
+        detect(check_firewall=True)
 
     serving = False
     try:
-        detect(interactive=True, check_firewall=True)
-        if not state["fw"]:
-            print("\n首次运行需要配置 Windows 防火墙，将弹出 UAC。只创建本程序的两条规则：")
+        if detect(check_firewall=True):
+            print("\n需要更新 SnipGallery 防火墙规则，Windows 将请求管理员授权。")
             print("专用网络 LocalSubnet 允许 TCP 8765；公用/域网络禁止。取消后仍可本机预览，iPad 可能无法连接。")
-            install_firewall()
-            detect(check_firewall=True)
+            configure_firewall()
         catalog.start()
         threading.Thread(target=server.serve_forever, daemon=True, name="http-server").start()
         serving = True
@@ -206,10 +217,9 @@ def main(argv=None):
                 print(json.dumps(server.catalog.diagnostics(), ensure_ascii=False, indent=2))
                 print("网页上传与截图共用此目录；已存在的图片不会被覆盖。")
             if command in ("n", "r"):
-                detect(interactive=command == "n", force_menu=command == "n", check_firewall=command == "r")
+                detect(interactive=command == "n", check_firewall=command == "r")
             elif command == "f":
-                install_firewall()
-                detect(check_firewall=True)
+                configure_firewall()
             elif command == "d":
                 proposed = dict(config)
                 if ensure_folder(proposed, pick_folder, message, force=True):

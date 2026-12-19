@@ -1,0 +1,7 @@
+__pycache__/
+*.py[cod]
+/.venv/
+/node_modules/
+/runtime/
+/launcher/payload.zip
+/build/*.log

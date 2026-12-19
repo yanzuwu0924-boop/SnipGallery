@@ -36,7 +36,7 @@ def prepare_runtime():
             if "/" in entry.filename or "\\" in entry.filename or ":" in entry.filename:
                 raise RuntimeError("Unexpected nested runtime file")
         z.extractall(runtime)
-    (runtime / "python314._pth").write_text("python314.zip\n.\n../app\n", encoding="utf-8")
+    (runtime / "python314._pth").write_bytes(b"python314.zip\n.\n../app\n")
 
 
 def payload():

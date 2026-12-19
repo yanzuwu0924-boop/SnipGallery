@@ -136,19 +136,20 @@ def install_firewall():
     kernel.GetExitCodeProcess.argtypes = [w.HANDLE, ctypes.POINTER(w.DWORD)]
     kernel.CloseHandle.argtypes = [w.HANDLE]
     exe = Path(os.environ.get("SystemRoot", r"C:\Windows")) / "System32/WindowsPowerShell/v1.0/powershell.exe"
-    params = subprocess.list2cmdline(["-NoLogo", "-NoProfile", "-ExecutionPolicy", "Bypass",
+    params = subprocess.list2cmdline(["-NoLogo", "-NoProfile", "-NonInteractive", "-WindowStyle", "Hidden",
+                                     "-ExecutionPolicy", "Bypass",
                                      "-File", str(ROOT / "scripts/firewall.ps1"),
                                      "-Program", sys.executable])
     info = ShellExecuteInfo()
     info.cbSize, info.fMask, info.lpVerb = ctypes.sizeof(info), 0x40, "runas"
-    info.lpFile, info.lpParameters, info.nShow = str(exe), params, 1
+    info.lpFile, info.lpParameters, info.nShow = str(exe), params, 0  # SW_HIDE, UAC stays visible
     if not shell.ShellExecuteExW(ctypes.byref(info)):
         return False
     try:
         # UAC is interactive; this runs only at startup or on the user's F command.
-        kernel.WaitForSingleObject(info.hProcess, 0xffffffff)
+        if kernel.WaitForSingleObject(info.hProcess, 30000) != 0:
+            return False
         code = w.DWORD()
-        kernel.GetExitCodeProcess(info.hProcess, ctypes.byref(code))
-        return code.value == 0
+        return bool(kernel.GetExitCodeProcess(info.hProcess, ctypes.byref(code))) and code.value == 0
     finally:
         kernel.CloseHandle(info.hProcess)

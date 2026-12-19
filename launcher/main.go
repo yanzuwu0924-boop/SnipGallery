@@ -23,7 +23,7 @@ var payload []byte
 
 func safeName(name string) (string, error) {
     clean := filepath.Clean(filepath.FromSlash(name))
-    if name == "" || strings.Contains(name, "\\") || strings.Contains(name, ":") ||
+    if name == "" || strings.HasPrefix(name, "/") || strings.Contains(name, "\\") || strings.Contains(name, ":") ||
         filepath.IsAbs(clean) || clean == ".." || strings.HasPrefix(clean, ".." + string(os.PathSeparator)) {
         return "", errors.New("unsafe payload path")
     }

@@ -1,5 +1,0 @@
-Parser: PowerShell 7.7.0 on Linux
-SnipGallery/scripts/network.ps1: 0 syntax errors
-SnipGallery/scripts/firewall.ps1: 0 syntax errors
-SnipGallery/tests/network-discovery.test.ps1: 0 syntax errors
-Windows NetSecurity/NetTCPIP cmdlets were not executed on this host.

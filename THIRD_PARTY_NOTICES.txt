@@ -1,4 +1,4 @@
-SnipGallery 1.0.2 third-party notices
+SnipGallery third-party notices
 
 1. Python 3.14.10 embedded x64 distribution
    Source: https://www.python.org/ftp/python/3.14.10/python-3.14.10-embeddable-amd64.zip
@@ -11,7 +11,7 @@ SnipGallery 1.0.2 third-party notices
    This distribution includes CPython's bundled DLLs and their upstream notices.
 
 2. Go standard library/runtime
-   The launcher is built with Go 1.27.4, GOOS=windows GOARCH=amd64 CGO_ENABLED=0.
+   The launcher is built with Go 1.27.5, GOOS=windows GOARCH=amd64 CGO_ENABLED=0.
    Source: https://go.dev/
    License: BSD-style license, see licenses/Go_LICENSE.txt.
    No third-party Go modules are used.
