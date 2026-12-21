@@ -43,6 +43,7 @@ def switch_folder(server, config, proposed, path):
 
 class GalleryApp:
     """Apply configuration and network updates on the window thread."""
+    managed = False
     def __init__(self, config, path, launcher=None):
         self.config, self.path = config, path
         self.launcher = launcher
@@ -134,30 +135,97 @@ class GalleryApp:
 
 class ServiceManager:
     """Display the service's snapshot without opening a second listener or scanner."""
-    autostart = True
-    request = None
-    busy = ""
+    managed = True
 
-    def __init__(self, config, launcher):
+    def __init__(self, config, launcher, path=None):
         self.config, self.launcher = config, launcher
+        self.path = path
+        self.request = None
+        self.busy = ""
+        self.results = queue.SimpleQueue()
+        self.state = self.mode = None
+        self.missing = False
+        self.autostart = config["autostart"]
         self.serving = False
         self.data = {}
         self.last_read = None
 
     def start(self):
-        if boot.service_state() == boot.STOPPED:
-            try:
-                boot.control(True)
-            except OSError as exc:
-                # Keep the controls available to repair or remove a stopped service.
-                windows.message(str(exc))
-        self.poll()
+        # Opening the manager is read-only, including after a manual stop.
+        self.refresh()
+
+    def operate(self, action):
+        if self.busy or self.state not in (boot.RUNNING, boot.STOPPED):
+            return
+        if action == "start" and (self.state != boot.STOPPED or self.mode == boot.DISABLED):
+            return
+        if action == "stop" and self.state != boot.RUNNING:
+            return
+        self.busy = action
+        proposed = {**self.config, "autostart": not self.autostart}
+        threading.Thread(target=self._operate, args=(action, proposed), name="service-control").start()
+
+    def _operate(self, action, proposed):
+        # Waiting for SCM or the elevation prompt must not block the message loop.
+        notice = ""
+        recheck = None
+        try:
+            if action == "startup":
+                if boot.configure(self.launcher, "startup", proposed) and self.path:
+                    save(self.path, proposed)
+            else:
+                boot.control(action == "start")
+        except boot.ServiceTransitionError as exc:
+            recheck = boot.RUNNING if action == "start" else boot.STOPPED
+            notice = str(exc)
+        except Exception as exc:
+            notice = "操作已取消。" if getattr(exc, "winerror", 0) == 1223 else f"服务操作失败。\n{exc}"
+        self.results.put((notice, recheck))
 
     def poll(self):
-        if boot.service_state() != boot.RUNNING:
+        notice = ""
+        recheck = None
+        if self.busy:
+            try:
+                notice, recheck = self.results.get_nowait()
+                self.busy = ""
+                self.last_read = None
+            except queue.Empty:
+                pass
+        self.refresh()
+        # A transition may finish between the worker's last poll and this UI tick.
+        if recheck is not None and self.state == recheck:
+            return ""
+        return notice
+
+    def refresh(self):
+        self.missing = False
+        try:
+            self.state = boot.service_state()
+            self.missing = self.state is None
+            self.mode = boot.start_type() if self.state is not None else None
+            self.autostart = self.mode == boot.AUTO
+            if not self.missing:
+                self.config["autostart"] = self.autostart
+        except OSError as exc:
+            self.state = self.mode = None
             self.serving = False
             self.last_read = None
-            self.data = {"error": "服务已停止。重新打开管理窗口可启动服务。"}
+            self.data = {"error": f"无法查询服务。{exc}"}
+            return
+        if self.state != boot.RUNNING:
+            self.serving = False
+            self.last_read = None
+            messages = {
+                None: "后台服务未安装。可点击“安装后台服务”。",
+                boot.STOPPED: "当前未共享，点击“启动后台服务”即可恢复。",
+                boot.START_PENDING: "正在启动后台服务…",
+                boot.STOP_PENDING: "正在停止后台服务…",
+            }
+            detail = messages.get(self.state, "请在 Windows 服务管理器中检查服务。")
+            if self.mode == boot.DISABLED:
+                detail = "服务已被禁用，请在 Windows 服务管理器中恢复或勾选开机启动。"
+            self.data = {"error": detail}
             return
         path = boot.home() / "state/status.json"
         try:
@@ -183,7 +251,7 @@ class ServiceManager:
 
     def probe(self, mode):
         self.last_read = None
-        self.poll()
+        self.refresh()
 
     def close(self):
         pass  # Closing the management window leaves the service running.
@@ -213,26 +281,14 @@ def configure_service(exe, action, config, path):
     return True
 
 
-def run_desktop(config, path, launcher, initial):
+def run_desktop(config, path, launcher):
     import desktop
-    request = initial
     while True:
-        if request:
-            action, proposed = request
-            try:
-                if configure_service(launcher, action, proposed, path):
-                    config = proposed
-            except (OSError, ValueError) as exc:
-                windows.message(f"未能完成服务设置。\n{exc}")
-            request = None
         record = boot.installed() if launcher else None
         if record:
             config = record["config"]
-            app = ServiceManager(config, launcher)
+            app = ServiceManager(config, launcher, path)
         else:
-            if launcher and config["autostart"]:
-                config = {**config, "autostart": False}
-                save(path, config)
             app = GalleryApp(config, path, launcher)
         try:
             desktop.run(app)
@@ -240,8 +296,17 @@ def run_desktop(config, path, launcher, initial):
             app.close()
         if not app.request:
             return 0
-        request = app.request
+        action, proposed = app.request
         config = app.config
+        if action == "reload":
+            continue
+        try:
+            if configure_service(launcher, action, proposed, path):
+                if action == "remove":
+                    return 0
+                config = proposed
+        except (OSError, ValueError) as exc:
+            windows.message(f"未能完成服务设置。\n{exc}")
 
 
 def main(argv=None):
@@ -271,7 +336,7 @@ def main(argv=None):
     record = boot.installed() if launcher else None
     if record and not args.choose_folder:
         windows.clear_legacy_login()
-        return run_desktop(record["config"], args.config, launcher, None)
+        return run_desktop(record["config"], args.config, launcher)
     try:
         config = record["config"].copy() if record else load(args.config)
     except (OSError, ValueError) as exc:
@@ -292,10 +357,7 @@ def main(argv=None):
     if args.choose_folder:
         windows.message("图片目录已保存，下次启动图库时生效。")
         return 0
-    initial = None
-    if launcher and config["autostart"] and desktop.confirm_service(None, "install", config):
-        initial = "install", config
-    return run_desktop(config, args.config, launcher, initial)
+    return run_desktop(config, args.config, launcher)
 
 
 if __name__ == "__main__":

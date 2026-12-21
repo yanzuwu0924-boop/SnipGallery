@@ -12,7 +12,22 @@ from config import validate
 
 NAME = "SnipGallery"
 STOPPED, START_PENDING, STOP_PENDING, RUNNING = 1, 2, 3, 4
+AUTO, MANUAL, DISABLED = 2, 3, 4
 ROOT = Path(__file__).resolve().parents[1]
+ERROR_SERVICE_ALREADY_RUNNING = 1056
+ERROR_SERVICE_CANNOT_ACCEPT_CTRL = 1061
+ERROR_SERVICE_NOT_ACTIVE = 1062
+
+
+class SystemToolError(OSError):
+    """Keep the numeric Windows exit code independent of localized output."""
+    def __init__(self, tool, code, text):
+        self.returncode = code
+        super().__init__(f"{tool} ({code}) {text[:500]}")
+
+
+class ServiceTransitionError(OSError):
+    """SCM has not confirmed the requested state within the allowed wait."""
 
 
 def program_files():
@@ -36,7 +51,7 @@ def system_tool(tool, *args):
     text = proc.stdout.decode("utf8" if tool.endswith("powershell.exe") else "mbcs",
                               errors="replace").strip()
     if proc.returncode:
-        raise OSError(f"{tool} ({proc.returncode}) {text[:500]}")
+        raise SystemToolError(tool, proc.returncode, text)
     return text
 
 
@@ -98,23 +113,48 @@ def service_state():
         api.CloseServiceHandle(scm)
 
 
+def start_type():
+    """Read the live Windows setting, including changes made in services.msc."""
+    import winreg
+    key_path = r"SYSTEM\CurrentControlSet\Services" + "\\" + NAME
+    with winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE, key_path) as key:
+        return winreg.QueryValueEx(key, "Start")[0]
+
+
 def control(start):
     target = RUNNING if start else STOPPED
     deadline = time.monotonic() + 25
     sent = False
-    while time.monotonic() < deadline:
+    rejections = 0
+    while True:
         state = service_state()
+        if state is None:
+            raise OSError("后台服务未安装。")
         if state == target:
             return
+        if time.monotonic() >= deadline:
+            break
         if not sent and state in (STOPPED, RUNNING):
-            system_tool("sc.exe", "start" if start else "stop", NAME)
-            sent = True
+            if rejections >= 3:
+                break
+            try:
+                system_tool("sc.exe", "start" if start else "stop", NAME)
+                sent = True
+            except SystemToolError as exc:
+                # State can change between QueryServiceStatus and ControlService.
+                # Recheck before retrying, and never resend while pending.
+                already = ERROR_SERVICE_ALREADY_RUNNING if start else ERROR_SERVICE_NOT_ACTIVE
+                if exc.returncode not in (ERROR_SERVICE_CANNOT_ACCEPT_CTRL, already):
+                    raise
+                rejections += 1
         elif state == STOPPED and start:
             break
-        time.sleep(0.2)
+        time.sleep(0.5 if rejections and not sent else 0.2)
+    if state in (STOP_PENDING, START_PENDING):
+        raise ServiceTransitionError("服务仍在切换状态，请稍后检查后台服务运行状态。")
     if start:
-        raise OSError("服务未能启动，请检查图片目录权限和 8765 端口是否已占用。")
-    raise OSError("服务仍在停止，请稍后重试。")
+        raise ServiceTransitionError("服务未能启动，请检查图片目录权限和 8765 端口是否已占用。")
+    raise ServiceTransitionError("尚未确认后台服务已停止，请检查服务状态后重试。")
 
 
 def installed():
@@ -151,8 +191,8 @@ class ExecuteInfo(c.Structure):
 
 
 def configure(exe, action, config):
-    """Only install, removal and directory permission changes need elevation."""
-    if action != "remove":
+    """Changing service configuration requires elevation. Start/stop do not."""
+    if action in ("install", "change"):
         local_folder(config["screenshot_folder"])
     info = ExecuteInfo()
     info.cbSize = c.sizeof(info)

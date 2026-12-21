@@ -29,7 +29,7 @@ def main():
         for item in z.infolist():
             assert z.read(item) == (ROOT / item.filename).read_bytes(), item.filename
             checked += 1
-        assert b'1.1.1' in z.read('app/web/index.html')
+        assert b'1.1.4' in z.read('app/web/index.html')
         assert 'app/uploads.py' in z.namelist()
         assert 'app/desktop.py' in z.namelist()
         for path in ('app/boot.py', 'app/service.py', 'app/setup_service.py',

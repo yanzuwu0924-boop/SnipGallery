@@ -22,8 +22,8 @@ def command(base):
                                    str(base / "engine/app/service.py")])
 
 
-def register(base, owner):
-    sc("create", boot.NAME, "binPath=", command(base), "start=", "auto",
+def register(base, owner, auto=True):
+    sc("create", boot.NAME, "binPath=", command(base), "start=", "auto" if auto else "demand",
        "obj=", r"NT AUTHORITY\LocalService", "DisplayName=", "SnipGallery 局域网图库")
     try:
         sc("sidtype", boot.NAME, "unrestricted")
@@ -58,7 +58,6 @@ def install(base, record):
     if boot.service_state() is not None:
         raise OSError("已有同名服务，未覆盖。")
     base.mkdir()
-    registered = False
     try:
         shutil.copytree(boot.ROOT, base / "engine")
         state = base / "state"
@@ -66,13 +65,9 @@ def install(base, record):
         write_record(base, record)
         boot.permissions(base, "engine")
         boot.permissions(state, "state", record["owner"])
-        register(base, record["owner"])
-        registered = True
-        start(base)
+        # Registration is the last step. Starting is an independent user action.
+        register(base, record["owner"], record["config"]["autostart"])
     except Exception:
-        if registered:
-            boot.control(False)
-            sc("delete", boot.NAME)
         shutil.rmtree(base)
         raise
 
@@ -87,6 +82,19 @@ def check_installation(base, owner):
     if current != command(base) or old["owner"] != owner:
         raise ValueError("已有服务或管理账户不匹配，未修改。")
     return old
+
+
+def set_startup(base, owner, enabled):
+    # Never restart, uninstall or change the shared folder to toggle startup.
+    old = check_installation(base, owner)
+    modes = {boot.AUTO: "auto", boot.MANUAL: "demand", boot.DISABLED: "disabled"}
+    previous = modes[boot.start_type()]
+    sc("config", boot.NAME, "start=", "auto" if enabled else "demand")
+    try:
+        write_record(base, {**old, "config": {**old["config"], "autostart": enabled}})
+    except Exception:
+        sc("config", boot.NAME, "start=", previous)
+        raise
 
 
 def update(base, record, remove):
@@ -110,7 +118,8 @@ def update(base, record, remove):
         raise OSError("服务已移除，安装文件仍被占用。请重启后清理 " + str(base))
     try:
         write_record(base, record)
-        start(base)
+        if active:
+            start(base)
     except Exception:
         boot.control(False)
         write_record(base, old)
@@ -122,10 +131,12 @@ def update(base, record, remove):
 def main(action, owner, raw):
     if not ctypes.windll.shell32.IsUserAnAdmin():
         raise PermissionError("需要管理员权限。")
-    if not re.fullmatch(r"S-1-(?:[0-9]+-){1,14}[0-9]+", owner) or action not in ("install", "change", "remove"):
+    if not re.fullmatch(r"S-1-(?:[0-9]+-){1,14}[0-9]+", owner) or action not in ("install", "change", "remove", "startup"):
         raise ValueError("无效的服务设置。")
     config = validate(json.loads(raw))
-    if action != "remove":
+    if action == "startup":
+        return set_startup(boot.home(), owner, config["autostart"])
+    if action in ("install", "change"):
         boot.local_folder(config["screenshot_folder"])
     record = {"owner": owner, "config": config}
     if action == "install":
