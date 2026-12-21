@@ -29,9 +29,12 @@ def main():
         for item in z.infolist():
             assert z.read(item) == (ROOT / item.filename).read_bytes(), item.filename
             checked += 1
-        assert b'1.0.6' in z.read('app/web/index.html')
+        assert b'1.1.0' in z.read('app/web/index.html')
         assert 'app/uploads.py' in z.namelist()
         assert 'app/desktop.py' in z.namelist()
+        for path in ('app/boot.py', 'app/service.py', 'app/setup_service.py',
+                     'scripts/service-access.ps1', 'tests/test_service.py'):
+            assert path in z.namelist(), path
         assert 'tests/test_uploads.py' in z.namelist()
     from build_release import RUNTIME_HASH
     official = (ROOT / 'build/python-runtime.zip').read_bytes()

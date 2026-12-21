@@ -81,8 +81,16 @@ func unpack(base string) (string, error) {
 
 var prepareCommand = func(cmd *exec.Cmd) {}
 var reportError = func(text string) { fmt.Fprintln(os.Stderr, text) }
+var setupService func() error
 
 func run() int {
+    if len(os.Args) > 1 && os.Args[1] == "--service-setup" && setupService != nil {
+        if err := setupService(); err != nil {
+            reportError("服务设置失败：" + err.Error())
+            return 1
+        }
+        return 0
+    }
     local := os.Getenv("LOCALAPPDATA")
     if local == "" { reportError("无法找到本地应用数据目录。"); return 1 }
     root, err := unpack(filepath.Join(local, "SnipGallery"))

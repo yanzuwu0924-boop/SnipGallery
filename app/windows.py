@@ -11,36 +11,17 @@ RUN_KEY = r"Software\Microsoft\Windows\CurrentVersion\Run"
 RUN_NAME = "SnipGallery"
 
 
-def login_command(executable, custom_config=None):
-    """Quote the actual launcher even when the current path has no spaces."""
-    exe = Path(executable)
-    if not exe.is_absolute() or exe.suffix.lower() != ".exe" or not exe.is_file():
-        raise ValueError("启动程序路径无效，请从固定位置打开 SnipGallery.exe。")
-    command = f'"{exe}"'
-    if custom_config is not None:
-        command += " " + subprocess.list2cmdline(["--config", str(custom_config.resolve())])
-    if len(command.encode("utf-16-le")) // 2 > 260:
-        raise ValueError("启动路径过长，请将程序移到较短的路径后重试。")
-    return command
-
-
-def set_login_command(command):
-    """Change only this user's SnipGallery entry. Return the old value for rollback."""
+def clear_legacy_login():
+    """Retire the 1.0.6 per-user Run entry, never create a new one."""
     import winreg
     try:
-        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, RUN_KEY) as key:
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, RUN_KEY, 0,
+                            winreg.KEY_QUERY_VALUE | winreg.KEY_SET_VALUE) as key:
             previous, kind = winreg.QueryValueEx(key, RUN_NAME)
-            if kind != winreg.REG_SZ:
-                raise ValueError("同名启动项类型异常，未修改。")
-    except FileNotFoundError:
-        previous = None
-    if previous != command:
-        with winreg.CreateKeyEx(winreg.HKEY_CURRENT_USER, RUN_KEY, 0, winreg.KEY_SET_VALUE) as key:
-            if command is None:
+            if kind == winreg.REG_SZ and previous.startswith('"') and '.exe"' in previous.lower():
                 winreg.DeleteValue(key, RUN_NAME)
-            else:
-                winreg.SetValueEx(key, RUN_NAME, 0, winreg.REG_SZ, command)
-    return previous
+    except FileNotFoundError:
+        pass
 
 
 def discover_network():

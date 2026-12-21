@@ -9,6 +9,7 @@ import threading
 import time
 from pathlib import Path
 
+import boot
 import windows
 from config import PORT, DEFAULTS, config_path, load, save, ensure_folder
 from images import Catalog
@@ -46,6 +47,7 @@ class GalleryApp:
         self.config, self.path = config, path
         self.launcher = launcher
         self.autostart = False
+        self.request = None
         self.network = NetworkInfo()
         self.results = queue.SimpleQueue()
         self.busy = ""
@@ -64,19 +66,13 @@ class GalleryApp:
         self.serving = True
         self.probe("startup")
 
-    def set_autostart(self, enabled):
-        custom = self.path if self.path != config_path() else None
-        command = windows.login_command(self.launcher, custom) if enabled else None
-        previous = windows.set_login_command(command)
-        if enabled != self.config["autostart"]:
-            proposed = {**self.config, "autostart": enabled}
-            try:
-                save(self.path, proposed)
-            except (OSError, ValueError):
-                windows.set_login_command(previous)
-                raise
-            self.config.update(proposed)
-        self.autostart = enabled
+    def details(self):
+        catalog = self.server.catalog
+        with catalog.lock:
+            return len(catalog.entries), catalog.skipped, str(catalog.root), self.network.public()
+
+    def diagnostics(self):
+        return self.server.catalog.diagnostics()
 
     def probe(self, mode):
         if self.busy:
@@ -136,6 +132,118 @@ class GalleryApp:
         self.server.uploads.close()
 
 
+class ServiceManager:
+    """Display the service's snapshot without opening a second listener or scanner."""
+    autostart = True
+    request = None
+    busy = ""
+
+    def __init__(self, config, launcher):
+        self.config, self.launcher = config, launcher
+        self.serving = False
+        self.data = {}
+        self.last_read = None
+
+    def start(self):
+        if boot.service_state() == boot.STOPPED:
+            try:
+                boot.control(True)
+            except OSError as exc:
+                # Keep the controls available to repair or remove a stopped service.
+                windows.message(str(exc))
+        self.poll()
+
+    def poll(self):
+        if boot.service_state() != boot.RUNNING:
+            self.serving = False
+            self.last_read = None
+            self.data = {"error": "服务已停止。重新打开管理窗口可启动服务。"}
+            return
+        path = boot.home() / "state/status.json"
+        try:
+            stamp = path.stat().st_mtime_ns
+            if self.last_read != stamp:
+                self.data = json.loads(path.read_text(encoding="utf8"))
+                self.last_read = stamp
+        except (OSError, ValueError):
+            self.data = {"error": "正在读取服务状态…"}
+            self.last_read = None
+        self.serving = bool(self.data.get("serving"))
+
+    def details(self):
+        network = dict(self.data.get("network", {"urls": [], "message": "正在检测网络…"}))
+        if self.data.get("error"):
+            network["message"] = self.data["error"]
+        return (self.data.get("visible_images", 0), self.data.get("skipped", 0),
+                self.config["screenshot_folder"], network)
+
+    def diagnostics(self):
+        return {"folder": self.config["screenshot_folder"], "visible_images": 0,
+                "skipped": 0, "error": "", "files": [], **self.data}
+
+    def probe(self, mode):
+        self.last_read = None
+        self.poll()
+
+    def close(self):
+        pass  # Closing the management window leaves the service running.
+
+
+def configure_service(exe, action, config, path):
+    record = boot.installed()
+    previous = record["config"]["screenshot_folder"] if record else None
+    folder = config["screenshot_folder"]
+    grant = action != "remove" and (not previous or Path(previous) != Path(folder))
+    changed = False
+    if grant:
+        boot.folder_access(folder, True)
+    try:
+        changed = boot.configure(exe, action, config)
+    finally:
+        if grant and not changed:
+            boot.folder_access(folder, False)
+    if not changed:
+        return False
+    if previous and (action == "remove" or grant):
+        try:
+            boot.folder_access(previous, False)
+        except (OSError, ValueError) as exc:
+            windows.message(f"服务已更新，旧目录的服务权限未能清理。\n{exc}")
+    save(path, config)
+    return True
+
+
+def run_desktop(config, path, launcher, initial):
+    import desktop
+    request = initial
+    while True:
+        if request:
+            action, proposed = request
+            try:
+                if configure_service(launcher, action, proposed, path):
+                    config = proposed
+            except (OSError, ValueError) as exc:
+                windows.message(f"未能完成服务设置。\n{exc}")
+            request = None
+        record = boot.installed() if launcher else None
+        if record:
+            config = record["config"]
+            app = ServiceManager(config, launcher)
+        else:
+            if launcher and config["autostart"]:
+                config = {**config, "autostart": False}
+                save(path, config)
+            app = GalleryApp(config, path, launcher)
+        try:
+            desktop.run(app)
+        finally:
+            app.close()
+        if not app.request:
+            return 0
+        request = app.request
+        config = app.config
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description="SnipGallery 局域网截图图库")
     parser.add_argument("--choose-folder", action="store_true")
@@ -159,8 +267,13 @@ def main(argv=None):
         return 0
 
     import desktop
+    launcher = os.environ.pop("SNIPGALLERY_EXE", None)
+    record = boot.installed() if launcher else None
+    if record and not args.choose_folder:
+        windows.clear_legacy_login()
+        return run_desktop(record["config"], args.config, launcher, None)
     try:
-        config = load(args.config)
+        config = record["config"].copy() if record else load(args.config)
     except (OSError, ValueError) as exc:
         if args.config.exists():
             backup = args.config.with_name("config.invalid-" + time.strftime("%Y%m%d-%H%M%S") + ".json")
@@ -169,16 +282,20 @@ def main(argv=None):
         config = dict(DEFAULTS)
     if not ensure_folder(config, desktop.pick_folder, windows.message, force=args.choose_folder):
         return 0
+    if launcher:
+        windows.clear_legacy_login()
+    if record:
+        if desktop.confirm_service(None, "change", config):
+            configure_service(launcher, "change", config, args.config)
+        return 0
     save(args.config, config)
     if args.choose_folder:
         windows.message("图片目录已保存，下次启动图库时生效。")
         return 0
-    app = GalleryApp(config, args.config, os.environ.pop("SNIPGALLERY_EXE", None))
-    try:
-        desktop.run(app)
-    finally:
-        app.close()
-    return 0
+    initial = None
+    if launcher and config["autostart"] and desktop.confirm_service(None, "install", config):
+        initial = "install", config
+    return run_desktop(config, args.config, launcher, initial)
 
 
 if __name__ == "__main__":

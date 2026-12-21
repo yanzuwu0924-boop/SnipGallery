@@ -5,6 +5,7 @@ import os
 import struct
 import webbrowser
 
+import boot
 import windows
 from config import PORT
 
@@ -80,6 +81,18 @@ def pick_folder(owner=None):
         return None
 
 
+def confirm_service(owner, action, config):
+    if action == "remove":
+        body = "取消开机自启动并卸载后台服务？\n本次共享会切换为窗口运行，关闭窗口即停止。图片会保留。"
+    else:
+        verb = "安装 Windows 服务" if action == "install" else "更换服务图片目录"
+        body = (f"{verb}？开机后无需登录即可浏览和上传。\n\n"
+                f"{config['screenshot_folder']}\n\n"
+                "服务将获得此目录的文件读写权限。仅在可信局域网使用，能连接的设备都能访问。\n"
+                "设置时需要管理员授权。")
+    return message(owner, body, "SnipGallery · 开机自启动", 0x24) == 6
+
+
 class Window:
     def __init__(self, app):
         self.app = app
@@ -95,30 +108,29 @@ class Window:
             set_text(self.hwnd, ident, text)
             self.text[ident] = text
 
-    def update_autostart(self, enabled):
+    def update_autostart(self):
         checkbox = get_item(self.hwnd, AUTOSTART)
-        if not self.app.launcher:
-            enable(checkbox, False)
-            return
-        try:
-            if enabled or self.app.autostart:
-                self.app.set_autostart(enabled)
-        except (OSError, ValueError) as exc:
-            message(self.hwnd, f"无法更新开机自启动：{exc}", "SnipGallery", 0x30)
+        enable(checkbox, bool(self.app.launcher))
         send(checkbox, 0xF1, int(self.app.autostart), 0)  # BM_SETCHECK
+
+    def configure(self, action, config):
+        if confirm_service(self.hwnd, action, config):
+            self.app.request = action, config
+            self.closed = True
+            destroy(self.hwnd)
 
     def render(self):
         app = self.app
-        catalog = app.server.catalog
-        with catalog.lock:
-            count, skipped = len(catalog.entries), catalog.skipped
+        count, skipped, folder, network = app.details()
         status = "运行中" if app.serving else "启动中"
+        if app.autostart:
+            status = "服务运行中" if app.serving else "服务未就绪"
+            self.put(204, "关闭窗口后继续共享。停止服务请点击右侧按钮。")
         self.put(STATUS, f"{status}    ·    {count} 张图片    ·    跳过 {skipped} 张")
-        network = app.network.public()
         urls = network["urls"]
         self.put(201, "iPad 访问地址" + ("（首行推荐，点击任意一行后可复制）" if len(urls) > 1 else ""))
         self.put(URL, "\r\n".join(urls) or "正在检测可用地址…")
-        self.put(FOLDER, str(catalog.root))
+        self.put(FOLDER, folder)
         self.put(NOTE, "正在刷新网络…" if app.busy == "refresh" else network["message"])
         for ident, active in ((COPY, bool(urls)), (PREVIEW, app.serving), (REFRESH, not app.busy)):
             enable(get_item(self.hwnd, ident), active)
@@ -128,7 +140,8 @@ class Window:
         if event != 0:
             return
         if ident == AUTOSTART:
-            self.update_autostart(not app.autostart)
+            self.configure("remove" if app.autostart else "install",
+                           {**app.config, "autostart": not app.autostart})
         elif ident == COPY:
             field = get_item(self.hwnd, URL)
             start = send(field, 0xBB, -1, 0)  # EM_LINEINDEX: current line
@@ -138,13 +151,17 @@ class Window:
         elif ident == PREVIEW:
             webbrowser.open(f"http://127.0.0.1:{PORT}")
         elif ident == CHANGE:
-            app.change_folder(pick_folder(self.hwnd))
+            folder = pick_folder(self.hwnd)
+            if folder and app.autostart:
+                self.configure("change", {**app.config, "screenshot_folder": folder})
+            elif folder:
+                app.change_folder(folder)
         elif ident == OPEN:
-            os.startfile(str(app.server.catalog.root))
+            os.startfile(app.config["screenshot_folder"])
         elif ident == REFRESH:
             app.probe("refresh")
         elif ident == INFO:
-            data = app.server.catalog.diagnostics()
+            data = app.diagnostics()
             lines = [data["folder"], f"显示 {data['visible_images']} 张，跳过 {data['skipped']} 张。"]
             if data["error"]:
                 lines.append(data["error"])
@@ -157,6 +174,8 @@ class Window:
     def handle(self, hwnd, msg, wp, lp):
         try:
             if msg == 0x10 or (msg == 0x111 and wp == QUIT):  # WM_CLOSE, WM_COMMAND
+                if msg == 0x111 and self.app.autostart:
+                    boot.control(False)
                 self.closed = True
                 destroy(hwnd)
                 return 1
@@ -188,7 +207,7 @@ def run(app):
         if not set_timer(window.hwnd, 1, 400, None):
             raise c.WinError(c.get_last_error())
         show(window.hwnd, 1)
-        window.update_autostart(app.config["autostart"])
+        window.update_autostart()
         msg = w.MSG()
         while not window.closed:
             result = get_message(c.byref(msg), None, 0, 0)
