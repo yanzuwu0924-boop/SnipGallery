@@ -525,6 +525,41 @@ class HTTPTests(unittest.TestCase):
         status, headers, data = self.request("/image/" + identity)
         self.assertEqual(status, 200); self.assertEqual(data, png()); self.assertEqual(headers["Content-Type"], "image/png")
         self.assertEqual(fingerprint(self.path.stat()), self.original)
+    def test_burst_of_eight_image_requests_queues_and_preserves_bytes(self):
+        from concurrent.futures import ThreadPoolExecutor
+        path = "/image/" + next(iter(self.catalog.entries))
+        gate = threading.Event()
+        full = threading.Event()
+        read = self.server.read_image
+        lock = threading.Lock()
+        active = peak = 0
+
+        def delayed(identity):
+            nonlocal active, peak
+            with lock:
+                active += 1
+                peak = max(peak, active)
+                if active == 4:
+                    full.set()
+            try:
+                gate.wait(2)
+                return read(identity)
+            finally:
+                with lock:
+                    active -= 1
+
+        with patch.object(self.server, "read_image", side_effect=delayed), ThreadPoolExecutor(8) as pool:
+            futures = [pool.submit(self.request, path) for _ in range(8)]
+            try:
+                self.assertTrue(full.wait(2))
+                time.sleep(0.15)
+                self.assertFalse(any(f.done() for f in futures))
+            finally:
+                gate.set()
+            for future in futures:
+                status, _, data = future.result()
+                self.assertEqual((status, data), (200, png()))
+        self.assertEqual(peak, 4)
     def test_windows_cached_zero_fields_reach_http_original(self):
         with patch("images.os.scandir", side_effect=windows_cached_scandir):
             self.catalog.scan(now=12)

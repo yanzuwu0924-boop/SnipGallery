@@ -23,8 +23,11 @@ async function harness(initial = snapshot(), options = {}) {
   w.fetch = async () => { calls++; if (failing) throw new Error('offline'); return { ok: true, json: async () => data }; };
   w.setInterval = fn => { intervals.push(fn); return intervals.length; };
   w.scrollTo = () => {};
-  w.HTMLDialogElement.prototype.showModal = function () { this.open = true; };
-  w.HTMLDialogElement.prototype.close = function () { this.open = false; this.dispatchEvent(new w.Event('close')); };
+  if (options.observe) w.IntersectionObserver = class {
+    constructor(callback) { w.intersect = callback; }
+    observe() {}
+    unobserve() {}
+  };
   class Source {
     constructor(url) { this.url = url; this.listeners = {}; this.closed = false; events.push(this); }
     addEventListener(name, callback) { this.listeners[name] = callback; }
@@ -32,7 +35,7 @@ async function harness(initial = snapshot(), options = {}) {
   }
   w.EventSource = options.noSSE ? undefined : Source;
   if (options.xhr) w.XMLHttpRequest = options.xhr;
-  if (options.size) w.localStorage.setItem('snipgallery-size', String(options.size));
+  if (options.size) w.localStorage.setItem('snipgallery-width', String(options.size));
   w.eval(script); await tick(); await tick();
   return { w, dom, events, intervals, q: s => w.document.querySelector(s),
     emit: value => events.at(-1).listeners.gallery({ data: JSON.stringify(value) }),
@@ -52,7 +55,7 @@ test('whole-folder mode renders over 200 images and labels the scope', async () 
     assert.equal(h.q('#count').textContent, '205');
     assert.match(h.q('#scope').textContent, /全部图片/);
     assert.equal(h.q('#grid').lastElementChild.dataset.id, image(1).id);
-    assert.equal(h.q('#grid').lastElementChild.querySelector('img').loading, 'lazy');
+    assert.equal(h.w.document.querySelectorAll('.tile img[src]').length, 3);
     h.emit({...snapshot([image(3)], 2), max_images:1});
     assert.match(h.q('#scope').textContent, /最新 1/);
   } finally { h.close(); }
@@ -74,10 +77,10 @@ test('SSE adds image without recreating existing nodes', async () => {
     assert.equal(h.q('#grid').children.length, 2);
   } finally { h.close(); }
 });
-test('deletion removes image and closes stale preview', async () => {
+test('deletion cancels an unfinished image load', async () => {
   const h = await harness(snapshot([image(1)])); try {
-    h.q('.tile').click(); assert.equal(h.q('#viewer').open, true);
-    h.emit(snapshot([], 2)); assert.equal(h.q('#viewer').open, false);
+    const img = h.q('.tile img');
+    h.emit(snapshot([], 2)); assert.equal(img.hasAttribute('src'), false);
     assert.equal(h.q('#grid').children.length, 0); assert.equal(h.q('#empty').hidden, false);
   } finally { h.close(); }
 });
@@ -87,23 +90,55 @@ test('same version after folder replacement still refreshes', async () => {
     assert.equal(h.q('.tile').dataset.id, image(2).id);
   } finally { h.close(); }
 });
-test('preview links original and HTTP copy explains native fallback', async () => {
+test('the displayed image is the original and native drag needs no preview', async () => {
   const h = await harness(snapshot([image(1)])); try {
-    h.q('.tile').click();
-    assert.equal(h.q('#original').getAttribute('src'), image(1).url);
-    assert.equal(h.q('#open').getAttribute('href'), image(1).url);
-    h.q('#copy').click(); await tick();
-    assert.match(h.q('#copy-note').textContent, /HTTP/);
-    assert.match(h.q('#copy-note').textContent, /长按/);
-    h.q('#close').click(); assert.equal(h.q('#viewer').open, false);
+    const img = h.q('.tile img');
+    img.dispatchEvent(new h.w.Event('load'));
+    assert.equal(h.q('.loading'), null);
+    assert.equal(img.getAttribute('src'), image(1).url);
+    assert.equal(img.closest('a'), null);
+    const drag = new h.w.Event('dragstart', { bubbles:true, cancelable:true });
+    img.dispatchEvent(drag);
+    assert.equal(drag.defaultPrevented, false);
+    img.click();
+    assert.equal(h.q('dialog'), null);
+    assert.equal(h.q('.tile img'), img);
   } finally { h.close(); }
 });
-test('thumbnail size loads, changes and persists', async () => {
+test('visible images use a three-request queue and retry automatically', async () => {
+  const h = await harness(snapshot([1,2,3,4,5,6].map(image)), {observe:true}); try {
+    const tiles = Array.from(h.w.document.querySelectorAll('.tile'));
+    const img = i => tiles[i].querySelector('img');
+    assert.equal(h.q('img[src]'), null);
+    h.w.intersect(tiles.slice(0,5).map(target => ({target,isIntersecting:true})));
+    assert.equal(h.w.document.querySelectorAll('img[src]').length, 3);
+    img(0).dispatchEvent(new h.w.Event('error'));
+    assert.equal(tiles[0].classList.contains('failed'), true);
+    assert.equal(img(3).getAttribute('src'),image(4).url);
+    h.w.intersect([{target:tiles[4],isIntersecting:false}]);
+    img(1).dispatchEvent(new h.w.Event('load'));
+    await new Promise(resolve => setTimeout(resolve, 820));
+    assert.equal(img(0).getAttribute('src'),image(1).url);
+    img(0).dispatchEvent(new h.w.Event('load'));
+    assert.equal(tiles[0].classList.contains('failed'), false);
+    assert.equal(img(4).hasAttribute('src'), false);
+    assert.equal(img(5).hasAttribute('src'), false);
+  } finally { h.close(); }
+});
+test('removing pending images frees load slots for a new folder', async () => {
+  const h = await harness(snapshot([1,2,3,4].map(image))); try {
+    const old = h.q('.tile img');
+    h.emit(snapshot([image(5)], 1, 'another'));
+    assert.equal(old.onload, null);
+    assert.equal(h.q('.tile img').getAttribute('src'), image(5).url);
+  } finally { h.close(); }
+});
+test('layout width loads, changes and persists', async () => {
   const h = await harness(snapshot(), {size:280}); try {
     assert.equal(h.q('#size').value, '280');
-    h.q('#size').value = '160'; h.q('#size').dispatchEvent(new h.w.Event('input'));
-    assert.equal(h.w.document.documentElement.style.getPropertyValue('--tile'), '160px');
-    assert.equal(h.w.localStorage.getItem('snipgallery-size'), '160');
+    h.q('#size').value = '440'; h.q('#size').dispatchEvent(new h.w.Event('input'));
+    assert.equal(h.w.document.documentElement.style.getPropertyValue('--tile'), '440px');
+    assert.equal(h.w.localStorage.getItem('snipgallery-width'), '440');
   } finally { h.close(); }
 });
 test('error messages use textContent and cannot insert HTML', async () => {

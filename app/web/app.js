@@ -1,21 +1,95 @@
 "use strict";
 (() => {
   const $ = id => document.getElementById(id);
-  const grid = $("grid"), viewer = $("viewer"), nodes = new Map();
-  let source = null, lastAlive = 0, active = null, signature = "", fetching = false, seen = false;
+  const grid = $("grid"), tiles = new Map();
+  let source = null, lastAlive = 0, signature = "", fetching = false, seen = false;
   let uploadConfig = { enabled: false, max_bytes: 0 }, uploading = false, failedPhotos = [];
   const status = (ok, text) => {
     $("connection").classList.toggle("online", ok);
     $("connection").querySelector("span").textContent = text;
   };
   const alive = () => { lastAlive = Date.now(); status(true, "自动更新中"); };
-  function openImage(item) {
-    active = item;
-    $("original").src = item.url;
-    $("open").href = item.url;
-    $("copy-note").textContent = "长按原图可尝试拖入 Goodnotes，或使用系统“拷贝”菜单。";
-    if (!viewer.open) viewer.showModal();
+  // Use native image dragging. Only the CSS layout scales the original bytes.
+  const queue = new Set();
+  let loading = 0;
+  const observer = window.IntersectionObserver ? new IntersectionObserver(entries => {
+    for (const entry of entries) {
+      const tile = tiles.get(entry.target.dataset.id);
+      if (!tile || tile.node !== entry.target || tile.loaded) continue;
+      tile.near = entry.isIntersecting;
+      if (!tile.near) queue.delete(tile);
+      else if (!tile.pending && !tile.retry) queue.add(tile);
+    }
+    pump();
+  }, { rootMargin: "300px 0px" }) : null;
+
+  function pump() {
+    if (document.hidden) return;
+    while (loading < 3 && queue.size) {
+      // Prefer the current viewport over the prefetch margin after a scroll.
+      let tile;
+      for (const candidate of queue) {
+        tile ||= candidate;
+        const rect = candidate.node.getBoundingClientRect();
+        if (rect.bottom > 0 && rect.top < innerHeight) { tile = candidate; break; }
+      }
+      queue.delete(tile);
+      loading++;
+      tile.pending = true;
+      const { img, node } = tile;
+      const finish = success => {
+        if (!tile.pending) return;
+        tile.pending = false;
+        loading--;
+        clearTimeout(tile.timeout);
+        img.onload = img.onerror = null;
+        if (success) {
+          tile.loaded = true;
+          observer?.unobserve(node);
+          node.classList.remove("loading", "failed");
+        } else {
+          img.removeAttribute("src");
+          node.classList.add("failed");
+          tile.retry = setTimeout(() => {
+            tile.retry = null;
+            if (tile.near) queue.add(tile);
+            pump();
+          }, Math.min(5000, 750 * 2 ** tile.failures++));
+        }
+        pump();
+      };
+      img.onload = () => finish(true);
+      img.onerror = () => finish(false);
+      tile.timeout = setTimeout(() => finish(false), 60000);
+      img.src = tile.url;
+    }
   }
+
+  function removeTile(tile) {
+    observer?.unobserve(tile.node);
+    queue.delete(tile);
+    clearTimeout(tile.retry);
+    clearTimeout(tile.timeout);
+    if (tile.pending) {
+      tile.img.onload = tile.img.onerror = null;
+      tile.pending = false;
+      loading--;
+      tile.img.removeAttribute("src");
+    }
+    tile.node.remove();
+  }
+
+  function resumeImages() {
+    for (const tile of tiles.values()) {
+      if (tile.near && tile.retry) {
+        clearTimeout(tile.retry);
+        tile.retry = null;
+        queue.add(tile);
+      }
+    }
+    pump();
+  }
+
   function render(data) {
     alive();
     uploadConfig = data.upload || { enabled: false, max_bytes: 0 };
@@ -40,50 +114,35 @@
     if (signature === key) return;
     signature = key;
     const retained = new Set(data.images.map(item => item.id));
-    for (const [id, node] of nodes) {
-      if (!retained.has(id)) { node.remove(); nodes.delete(id); }
+    for (const [id, tile] of tiles) {
+      if (!retained.has(id)) { removeTile(tile); tiles.delete(id); }
     }
     data.images.forEach((item, index) => {
-      let node = nodes.get(item.id);
-      if (!node) {
-        node = document.createElement("div");
-        node.className = "tile" + (seen ? " new" : "");
-        node.tabIndex = 0;
-        node.setAttribute("role", "button");
-        node.setAttribute("aria-label", "查看图片原图");
+      let tile = tiles.get(item.id);
+      if (!tile) {
+        const node = document.createElement("div");
+        node.className = "tile loading" + (seen ? " new" : "");
         node.dataset.id = item.id;
         const img = new Image();
-        img.alt = "图片，可长按拖入笔记";
+        img.alt = "原图，可长按拖入笔记";
         img.draggable = true;
-        img.loading = index < 8 ? "eager" : "lazy";
         img.decoding = "async";
-        img.width = item.width; img.height = item.height;
-        img.src = item.url;
-        let retries = 0;
-        img.onerror = () => {
-          node.classList.add("failed");
-          const delay = Math.min(15000, 700 * 2 ** Math.min(retries++, 6));
-          setTimeout(() => {
-            if (node.isConnected && node.classList.contains("failed")) img.src = item.url;
-          }, delay);
-        };
-        img.onload = () => { retries = 0; node.classList.remove("failed"); };
+        img.width = item.width;
+        img.height = item.height;
+        img.style.aspectRatio = "auto " + item.width + " / " + item.height;
         node.append(img);
-        node.addEventListener("click", () => openImage(item));
-        node.addEventListener("keydown", event => {
-          if (event.key === "Enter" || event.key === " ") { event.preventDefault(); openImage(item); }
-        });
-        nodes.set(item.id, node);
+        tile = { node, img, url: item.url, near: !observer, failures: 0 };
+        tiles.set(item.id, tile);
+        if (observer) observer.observe(node);
+        else queue.add(tile);
       }
-      // Preserve existing DOM/image nodes; do not disrupt long press or a drag.
+      // Keep loaded images in place during SSE updates and native drag gestures.
       const current = grid.children[index];
-      if (current !== node) grid.insertBefore(node, current || null);
+      if (current !== tile.node) grid.insertBefore(tile.node, current || null);
     });
     $("count").textContent = data.images.length;
     $("empty").hidden = data.images.length !== 0;
-    if (active && !retained.has(active.id)) {
-      viewer.close(); active = null; $("original").removeAttribute("src");
-    }
+    pump();
     seen = true;
   }
   async function refresh() {
@@ -95,8 +154,6 @@
       const r = await fetch("/api/state", { cache: "no-store", signal: controller.signal });
       if (!r.ok) throw new Error("HTTP " + r.status);
       render(await r.json());
-      // Retry an image whose first fetch lost a connection, using its same original URL.
-      grid.querySelectorAll(".failed img").forEach(img => { img.src = img.getAttribute("src"); });
     } catch (_) { status(false, "连接中断 · 正在重试"); }
     finally { clearTimeout(timeout); fetching = false; }
   }
@@ -194,39 +251,26 @@
   $("size").addEventListener("input", event => {
     const value = event.target.value;
     document.documentElement.style.setProperty("--tile", value + "px");
-    try { localStorage.setItem("snipgallery-size", value); } catch (_) {}
+    try { localStorage.setItem("snipgallery-width", value); } catch (_) {}
   });
   try {
-    const value = Number(localStorage.getItem("snipgallery-size"));
-    if (value >= 120 && value <= 320) {
+    const value = Number(localStorage.getItem("snipgallery-width"));
+    if (value >= 200 && value <= 640) {
       $("size").value = value;
       document.documentElement.style.setProperty("--tile", value + "px");
     }
   } catch (_) {}
   $("latest").onclick = () => window.scrollTo({ top: 0, behavior: "smooth" });
-  $("close").onclick = () => viewer.close();
-  viewer.addEventListener("close", () => { active = null; $("original").removeAttribute("src"); });
-  $("copy").onclick = async () => {
-    if (!active) return;
-    if (!window.isSecureContext || !navigator.clipboard || !window.ClipboardItem || active.mime !== "image/png") {
-      $("copy-note").textContent = "当前 HTTP 页面或图片格式不支持一键复制。请长按上方原图，选择系统“拷贝”；也可以点“打开原图”后操作。";
-      return;
-    }
-    const url = active.url;
-    $("copy").disabled = true;
-    try {
-      // Construct the promise during the tap so Safari can retain user activation.
-      const blob = fetch(url).then(r => { if (!r.ok) throw new Error(); return r.blob(); });
-      await navigator.clipboard.write([new ClipboardItem({ "image/png": blob })]);
-      $("copy-note").textContent = "已复制，可在 Goodnotes 中尝试粘贴。";
-    } catch (_) { $("copy-note").textContent = "系统未允许一键复制。请长按原图，选择“拷贝”，或打开原图后操作。"; }
-    finally { $("copy").disabled = false; }
-  };
+  function resume() {
+    resumeImages();
+    refresh();
+    connect();
+  }
   document.addEventListener("visibilitychange", () => {
-    if (!document.hidden) { refresh(); connect(); }
+    if (!document.hidden) resume();
   });
-  window.addEventListener("online", () => { refresh(); connect(); });
-  window.addEventListener("pageshow", event => { if (event.persisted) { refresh(); connect(); } });
+  window.addEventListener("online", resume);
+  window.addEventListener("pageshow", event => { if (event.persisted) resume(); });
   window.addEventListener("pagehide", () => { if (source) source.close(); });
   // Poll only as a fallback; SSE normally delivers within one scan interval.
   setInterval(() => {

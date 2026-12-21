@@ -179,7 +179,8 @@ class Handler(BaseHTTPRequestHandler):
             pass
 
     def serve_image(self, identity):
-        if not self.server.image_reads.acquire(blocking=False):
+        # Keep the memory bound for large originals, but let short bursts queue.
+        if not self.server.image_reads.acquire(timeout=5):
             self.reply(503, b"Image reader busy", headers={"Retry-After": "1"})
             return
         try:

@@ -15,12 +15,12 @@
   </header>
   <main>
     <section class="intro">
-      <div><p class="eyebrow">从截图，到你的笔记</p><h1>截图，接着写。</h1><p class="subtitle">长按图片，拖入 Goodnotes。新截图自动出现，也可上传相册照片。</p></div>
+      <div><p class="eyebrow">从截图，到你的笔记</p><h1>截图，接着写。</h1><p class="subtitle">长按原图，直接拖入 Goodnotes。新截图自动出现，也可上传相册照片。</p></div>
       <span class="live-label">本地 · 原图保留</span>
     </section>
     <section class="toolbar" aria-label="图库设置">
       <div class="count"><strong id="count">0</strong> 张图片 <span id="scope">全部图片 · 最新在前</span></div>
-      <div class="controls"><label for="size">缩略图</label><input id="size" type="range" min="120" max="320" step="10" value="200" aria-label="缩略图大小"><button id="latest" type="button">回到最新 ↑</button></div>
+      <div class="controls"><label for="size">图片宽度</label><input id="size" type="range" min="200" max="640" step="20" value="360" aria-label="图片宽度"><button id="latest" type="button">回到最新 ↑</button></div>
     </section>
     <section class="upload-panel" aria-label="上传相册照片">
       <div class="upload-actions"><button id="upload" class="upload-button" type="button" disabled>＋ 上传照片</button><input id="photo-input" type="file" accept="image/jpeg,image/png,image/webp" multiple hidden><button id="retry-upload" type="button" hidden>重试未成功的照片</button><span id="upload-hint">可多选照片，上传后自动加入图库。</span></div>
@@ -31,13 +31,7 @@
     <p id="warning" class="warning" role="status" hidden></p>
     <div id="grid" class="grid" aria-label="截图列表"></div>
     <section id="empty" class="empty"><span aria-hidden="true">＋</span><h2>暂无可显示的图片</h2><p>所选文件夹中的截图会自动显示，<br>也可以点击“上传照片”，从相册中选择。</p></section>
-    <footer><p class="version">SnipGallery 1.1.0</p><p>在 Safari 与 Goodnotes 分屏时，也可以直接长按并拖动图片。</p><p class="privacy">HTTP 未加密；同一允许访问的局域网内，其他设备也可能查看图片、上传照片。</p><details><summary>连接与使用提示</summary><p id="network-detail">正在检查连接…</p><p>短暂断网会自动重连。电脑 IP 变化后，请使用电脑窗口显示的新网址。</p><p>上传：点“上传照片”后选择“照片图库”，可多选。上传时请保持 Safari 在前台；iCloud 照片可能需要先下载。</p><p>支持 JPG、PNG、WEBP，宽和高各不超过 32,768 像素，不限制总像素数。HEIC/HEIF 请从“照片图库”选择，由 Safari 提供兼容格式；若提示不支持，请先导出为 JPG。</p><p>电脑截图与网页上传保存到同一个文件夹。在 SnipGallery 窗口点击“更换目录”即可切换。请确认 Snipaste 自动保存路径也使用此目录。更换目录不会移动或删除原目录中的图片。</p><p>复制图片：先点开图片，再长按并选择系统“拷贝”。HTTP 页面可能无法使用一键复制。</p><p>默认展示当前目录顶层全部支持的图片。新上传使用独立文件名，不覆盖已有截图或照片；不会修改相册原件和 Goodnotes 资料库。</p></details></footer>
+    <footer><p class="version">SnipGallery 1.1.1</p><p>在 Safari 与 Goodnotes 分屏时，也可以直接长按并拖动图片。</p><p class="privacy">HTTP 未加密；同一允许访问的局域网内，其他设备也可能查看图片、上传照片。</p><details><summary>连接与使用提示</summary><p id="network-detail">正在检查连接…</p><p>短暂断网会自动重连。电脑 IP 变化后，请使用电脑窗口显示的新网址。</p><p>上传：点“上传照片”后选择“照片图库”，可多选。上传时请保持 Safari 在前台；iCloud 照片可能需要先下载。</p><p>支持 JPG、PNG、WEBP，宽和高各不超过 32,768 像素，不限制总像素数。HEIC/HEIF 请从“照片图库”选择，由 Safari 提供兼容格式；若提示不支持，请先导出为 JPG。</p><p>电脑截图与网页上传保存到同一个文件夹。在 SnipGallery 窗口点击“更换目录”即可切换。请确认 Snipaste 自动保存路径也使用此目录。更换目录不会移动或删除原目录中的图片。</p><p>直接长按列表中的原图拖入笔记，也可以使用系统“拷贝”。调整图片宽度只会改变网页排版。</p><p>默认展示当前目录顶层全部支持的图片。新上传使用独立文件名，不覆盖已有截图或照片；不会修改相册原件和 Goodnotes 资料库。</p></details></footer>
   </main>
-  <dialog id="viewer" aria-label="完整原图预览">
-    <div class="viewer-bar"><span>完整原图</span><button id="close" type="button" aria-label="关闭原图">关闭 ×</button></div>
-    <div class="original-wrap"><img id="original" alt="截图原图，可长按拖动" draggable="true"></div>
-    <div class="viewer-actions"><button id="copy" type="button">复制图片</button><a id="open" target="_blank" rel="noopener">打开原图 ↗</a></div>
-    <p id="copy-note" role="status">长按原图可尝试拖入 Goodnotes，或使用系统“拷贝”菜单。</p>
-  </dialog>
 </body>
 </html>
